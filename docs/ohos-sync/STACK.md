@@ -164,6 +164,8 @@ those scripts (they need network access). `check_stack.py` runs each with
 138. `backport: deps: Upgrade cookie to 0.18.3 (#50151)` — B · CI · watch: -
 139. `backport: deps: Bump curve25519-dalek from 5.0.0 to 5.1.0 (#50337)` — B · CI · watch: -
 140. `docs: record patches 136 to 140 in the stack manifest` — B · none · watch: -
+141. `backport: script: handle Esc press as close request (#49640)` — B · CI · watch: components/script/dom/closewatcher components/script/dom/document components/script/dom/window tests/wpt/meta
+142. `docs: record patches 141 to 142 in the stack manifest` — B · none · watch: -
 
 ## Sync log
 
