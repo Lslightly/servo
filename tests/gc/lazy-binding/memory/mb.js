@@ -124,6 +124,9 @@ var MB = (function () {
         failures +
         " failures)"
     );
+    // Record the live counts after the assertions have logged their results.
+    // The runner compares the shutdown rows against this page's own counts.
+    window.runtime.memory_stats();
     window.close();
   }
 

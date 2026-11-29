@@ -4,11 +4,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Memory analysis for lazy binding: each page reads the engine's JSObject and
-# JSDomStub counters through `window.runtime.memory_usage()` (one heap walk
-# returning [objects, objectBytes, stubs, stubBytes]), asserts the count
-# relationships it documents, and prints `[PASS]`/`[FAIL]` lines. This runner
-# only launches the pages and reports their summaries.
+# Check lazy-binding memory counts using in-page assertions and
+# per-process CSV samples from JS_DestroyContext.
 #
 # Usage:
 #   run.sh [--binary PATH] [--filter STR] [--timeout SECS] [--verbose]
@@ -27,7 +24,7 @@ TIMEOUT_SECS=60
 VERBOSE=0
 
 usage() {
-  sed -n '7,16p' "$0" | sed -e 's/^# \{0,1\}//' | sed '/./!d'
+  sed -n '7,11p' "$0" | sed -e 's/^# \{0,1\}//' | sed '/./!d'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -72,9 +69,10 @@ for page in "${pages[@]}"; do
   total=$((total + 1))
 
   log=${tmpdir}/${base}.log
+  csv=${tmpdir}/${base}.csv
   status=0
   timeout --kill-after=5 "${TIMEOUT_SECS}s" \
-    env SERVO_LAZY_BINDING_STATS=1 \
+    env SERVO_LAZY_BINDING_STATS=1 SERVO_MEMORY_STATS_PATH="${csv}" \
     "${BINARY}" -z \
     --prefs-file "${PREF_FILE}" "file://${page}" \
     >"${log}" 2>&1 || status=$?
@@ -86,10 +84,13 @@ for page in "${pages[@]}"; do
   if [[ ${status} -eq 124 || ${status} -eq 137 ]]; then
     echo "[FAIL] ${name} (timed out after ${TIMEOUT_SECS}s)"
     page_failed=1
-  elif [[ ${failures} -eq 0 && ${summary} -gt 0 ]]; then
+  elif [[ ${status} -ne 0 || ${failures} -ne 0 || ${summary} -eq 0 ]]; then
+    echo "[FAIL] ${name} (exit ${status}, ${failures} failed checks, ${summary} summaries)"
+    page_failed=1
+  elif python3 "${SCRIPT_DIR}/check_stats.py" "${base}" "${csv}" >>"${log}" 2>&1; then
     echo "[PASS] ${name}"
   else
-    echo "[FAIL] ${name} (exit ${status}, ${failures} failed checks, ${summary} summaries)"
+    echo "[FAIL] ${name} (shutdown memory stats)"
     page_failed=1
   fi
 
