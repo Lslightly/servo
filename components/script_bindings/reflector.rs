@@ -12,9 +12,9 @@ use std::rc::Rc;
 use js::context::JSContext;
 #[cfg(feature = "js-quickjs")]
 use js::jsapi::JS_SetReservedSlot;
+use js::jsapi::{AddAssociatedMemory, Heap, JSObject, MemoryUse, RemoveAssociatedMemory};
 #[cfg(feature = "js-quickjs")]
 use js::jsapi::{JSAutoRealm, JSClass};
-use js::jsapi::{AddAssociatedMemory, Heap, JSObject, MemoryUse, RemoveAssociatedMemory};
 #[cfg(feature = "js-quickjs")]
 use js::jsval::{PrivateValue, UndefinedValue};
 #[cfg(feature = "js-quickjs")]
