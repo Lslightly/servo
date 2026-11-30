@@ -159,6 +159,10 @@ those scripts (they need network access). `check_stack.py` runs each with
 133. `backport: deny: Allow chrono in cargo deny (#50002)` — B · CI · watch: -
 134. `wpt: Let fetch-cannot-overwhelm-system wait for its requests to a small file` — B · CI · watch: -
 135. `docs: record patches 131 to 135 in the stack manifest` — B · none · watch: -
+136. `script: Lazily bind DOM objects on QuickJS` — C · CI · watch: -
+137. `tests: Cover QuickJS lazy binding and DOM reclamation` — C · none · watch: -
+138. `tests: Measure QuickJS DOM memory and shutdown reclamation` — C · none · watch: -
+139. `docs: record patches 136 to 139 in the stack manifest` — B · none · watch: -
 
 ## Sync log
 

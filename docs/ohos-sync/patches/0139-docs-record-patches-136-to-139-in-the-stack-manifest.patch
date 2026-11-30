@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Qingwei Li <lqw332664203@mail.ustc.edu.cn>
+Date: Mon, 30 Nov 2026 13:03:03 +0800
+Subject: [PATCH] docs: record patches 136 to 139 in the stack manifest
+
+Record the three lazy-binding patches and this bookkeeping commit. Archive their format-patch output for the integrity check.
+
+Validation: Test by running python3 docs/ohos-sync/check_integrity.py.
+AI-assisted: Codex updated the manifest and regenerated and verified the patch archive.
+Signed-off-by: Qingwei Li <lqw332664203@mail.ustc.edu.cn>
+---
+ docs/ohos-sync/STACK.md | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/docs/ohos-sync/STACK.md b/docs/ohos-sync/STACK.md
+index 753cf7695a5..db72b65939c 100644
+--- a/docs/ohos-sync/STACK.md
++++ b/docs/ohos-sync/STACK.md
+@@ -159,6 +159,10 @@ those scripts (they need network access). `check_stack.py` runs each with
+ 133. `backport: deny: Allow chrono in cargo deny (#50002)` — B · CI · watch: -
+ 134. `wpt: Let fetch-cannot-overwhelm-system wait for its requests to a small file` — B · CI · watch: -
+ 135. `docs: record patches 131 to 135 in the stack manifest` — B · none · watch: -
++136. `script: Lazily bind DOM objects on QuickJS` — C · CI · watch: -
++137. `tests: Cover QuickJS lazy binding and DOM reclamation` — C · none · watch: -
++138. `tests: Measure QuickJS DOM memory and shutdown reclamation` — C · none · watch: -
++139. `docs: record patches 136 to 139 in the stack manifest` — B · none · watch: -
+ 
+ ## Sync log
+ 
