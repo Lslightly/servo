@@ -174,6 +174,10 @@ those scripts (they need network access). `check_stack.py` runs each with
 148. `quickjs: Bump servo-quickjs for the faster object class lookup` — B · CI · watch: -
 149. `backport: deps: Upgrade serde_json to 1.0.157 (#50578)` — B · CI · watch: -
 150. `docs: record patches 148 to 150 in the stack manifest` — B · none · watch: -
+151. `script: Lazily bind DOM objects on QuickJS` — C · CI · watch: -
+152. `tests: Cover QuickJS lazy binding and DOM reclamation` — C · none · watch: -
+153. `tests: Measure QuickJS DOM memory and shutdown reclamation` — C · none · watch: -
+154. `docs: record patches 151 to 154 in the stack manifest` — B · none · watch: -
 
 ## Sync log
 
