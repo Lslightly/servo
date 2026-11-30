@@ -7,7 +7,7 @@
         var host = document.getElementById("host");
         const N = 100;
 
-        // 所有快照记录都在基线之前分配：记录本身是 JSObject。
+        // Allocate snapshot records before the baseline.
         var nodes = [];
         nodes.push(1) // array prototype creation will add one JSObject
         var base = MB.record();
@@ -17,8 +17,7 @@
         }
         MB.counts(base);
 
-        // 测量循环里不调用 MB.expect / console.log：console 首次使用会创建约 21 个
-        // 常驻对象，并且每条消息还会留下少量对象，混进后续快照的 obj_count。
+        // Delay assertions until after sampling so console allocations do not skew object counts.
         for (var i = 0; i < N; i++) {
             var node = document.createElement("div");
             MB.counts(recs[i]);
@@ -28,7 +27,6 @@
         }
         node = null;
 
-        // 所有快照取完再断言。
         for (var i = 0; i < N; i++) {
             MB.expect("create N elements", i + 1, MB.delta(recs[i], base, "objects"));
             MB.expect("createElement leaves no extra JSDomStub", 0, MB.delta(recs[i], base, "stubs"));

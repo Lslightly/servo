@@ -27,14 +27,20 @@ def read_samples(path):
         reader = csv.DictReader(stats_file, strict=True)
         if reader.fieldnames is None or not {"phase", *COUNTERS}.issubset(reader.fieldnames):
             raise ValueError("missing shutdown counter columns")
+        has_runtime_id = "runtime_id" in reader.fieldnames
         samples = []
+        runtime_ids = set()
         for row in reader:
             if None in row or any(value is None for value in row.values()):
                 raise ValueError(f"wrong number of columns on CSV line {reader.line_num}")
             sample = {counter: int(row[counter]) for counter in COUNTERS}
             if any(value < 0 for value in sample.values()):
                 raise ValueError(f"negative counter on CSV line {reader.line_num}")
+            if has_runtime_id:
+                runtime_ids.add(row["runtime_id"])
             samples.append((row["phase"], sample))
+        if has_runtime_id and (len(runtime_ids) != 1 or "" in runtime_ids):
+            raise ValueError("expected one nonempty runtime ID for all samples")
     return samples
 
 

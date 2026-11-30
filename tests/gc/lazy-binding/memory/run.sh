@@ -55,11 +55,25 @@ if [[ ! -f "${PREF_FILE}" ]]; then
 fi
 
 pages=("${SCRIPT_DIR}"/*.html)
-tmpdir=$(mktemp -d)
+generated_dir="${SCRIPT_DIR}/.generated"
+mkdir -p "${generated_dir}"
+tmpdir=$(mktemp -d "${generated_dir}/run.XXXXXXXX")
 echo "Temporary results directory: ${tmpdir}"
 if [[ ${KEEP_TMPDIR} -eq 0 ]]; then
   trap 'rm -rf "${tmpdir}"' EXIT
 fi
+
+# Expand the seven nested divs 17,280 times before loading the static page.
+rainbow="${tmpdir}/01-static-rainbow.html"
+ln -s "${SCRIPT_DIR}/mb.js" "${tmpdir}/mb.js"
+awk '
+  /^    <div class="a">/ {
+    for (i = 0; i < 17280; i++) print
+    next
+  }
+  { print }
+' "${SCRIPT_DIR}/01-static-rainbow.html.in" >"${rainbow}"
+pages=("${pages[0]}" "${rainbow}" "${pages[@]:1}")
 
 total=0
 failed=0

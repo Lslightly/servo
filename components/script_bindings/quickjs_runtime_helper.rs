@@ -26,11 +26,7 @@
 //!
 //! `memory_stats()` appends one row to `$SERVO_MEMORY_STATS_PATH` through the
 //! engine's `js::quickjs::append_memory_stats`, which owns the CSV format and the
-//! `t_ms` column (milliseconds since process start, on the same `/proc/uptime`
-//! clock that `.vscode/pss-sampler.sh` uses). The CSV is opt-in: when the
-//! environment variable is not set, nothing is collected and no file is written.
-//! The engine also appends the last two rows of each runtime when it is
-//! destroyed, before and after the autorelease pool drain.
+//! sampling during runtime shutdown. The CSV is opt-in.
 //!
 //! This is a debug hook, not a web API: it is installed on a `Window` only when
 //! the `dom_testutils_enabled` preference is set and should not be relied on by
@@ -218,9 +214,7 @@ unsafe extern "C" fn memory_usage(cx: *mut RawJSContext, argc: u32, vp: *mut JSV
 /// autorelease pool, to `$SERVO_MEMORY_STATS_PATH`. Does nothing when the environment variable
 /// is not set (the CSV is opt-in) or when there is no live runtime.
 ///
-/// The CSV columns, the path and `t_ms` (milliseconds since process start on the same monotonic
-/// `/proc/uptime` clock as `pss-sampler.sh`) are defined by the engine's
-/// `append_memory_stats`, which `JS_DestroyContext` calls before and after it drains the pool.
+/// The engine defines the CSV format and uses the same runtime ID for page and shutdown samples.
 #[expect(unsafe_code)]
 unsafe extern "C" fn memory_stats(_cx: *mut RawJSContext, argc: u32, vp: *mut JSVal) -> bool {
     // SAFETY: We are in a JS hook, and `vp`/`argc` describe its arguments.
