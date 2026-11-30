@@ -8,7 +8,8 @@
 # per-process CSV samples from JS_DestroyContext.
 #
 # Usage:
-#   run.sh [--binary PATH] [--filter STR] [--timeout SECS] [--verbose]
+#   run.sh [--binary PATH] [--filter STR] [--timeout SECS] [--verbose] [-x]
+#   -x  Keep the temporary directory with CSVs and logs.
 
 set -o errexit
 set -o nounset
@@ -22,9 +23,10 @@ BINARY="${REPO_ROOT}/target/release/servoshell"
 FILTER=""
 TIMEOUT_SECS=60
 VERBOSE=0
+KEEP_TMPDIR=0
 
 usage() {
-  sed -n '7,11p' "$0" | sed -e 's/^# \{0,1\}//' | sed '/./!d'
+  sed -n '7,12p' "$0" | sed -e 's/^# \{0,1\}//' | sed '/./!d'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -36,6 +38,7 @@ while [[ $# -gt 0 ]]; do
     --timeout) TIMEOUT_SECS=${2:?--timeout needs seconds}; shift 2 ;;
     --timeout=*) TIMEOUT_SECS=${1#*=}; shift ;;
     --verbose|-v) VERBOSE=1; shift ;;
+    -x) KEEP_TMPDIR=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -53,7 +56,10 @@ fi
 
 pages=("${SCRIPT_DIR}"/*.html)
 tmpdir=$(mktemp -d)
-trap 'rm -rf "${tmpdir}"' EXIT
+echo "Temporary results directory: ${tmpdir}"
+if [[ ${KEEP_TMPDIR} -eq 0 ]]; then
+  trap 'rm -rf "${tmpdir}"' EXIT
+fi
 
 total=0
 failed=0

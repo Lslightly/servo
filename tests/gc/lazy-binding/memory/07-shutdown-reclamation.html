@@ -36,7 +36,7 @@
       // Parser bookkeeping can stay rooted until the next task.
       setTimeout(() => {
         runtime.drain_pool_gc();
-        MB.finish("07-shutdown-reclamation");
+        MB.finish("07-shutdown-reclamation"); // finish will call runtime.memory_stats()
       }, 100);
     }, 100);
   });

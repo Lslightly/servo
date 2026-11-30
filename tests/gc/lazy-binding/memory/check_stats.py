@@ -9,7 +9,11 @@
 import csv
 import sys
 
-COUNTERS = ("dom_stub_count", "obj_count", "pool_count", "pool_size")
+STUB_COUNTERS = ("dom_stub_count", "dom_stub_size")
+COUNTERS = (*STUB_COUNTERS, "obj_count", "pool_count", "pool_size")
+# The current fixtures reclaim all stubs at shutdown GC. Allow some variation
+# across builds while still requiring substantial reclamation on every page.
+MIN_STUB_GC_DROP_PERCENT = 90
 # Closing the window can release a few transient DOM stubs and JSObjects.
 # The fixture's live DOM and wrappers are still counted before JS_FreeRuntime.
 MAX_SHUTDOWN_DROP = {"dom_stub_count": 4, "obj_count": 16}
@@ -21,7 +25,7 @@ NODE_COUNT = 256  # Keep in sync with 07-shutdown-reclamation.html.
 def read_samples(path):
     with open(path, newline="", encoding="utf-8") as stats_file:
         reader = csv.DictReader(stats_file, strict=True)
-        if reader.fieldnames is None or not set(COUNTERS).issubset(reader.fieldnames):
+        if reader.fieldnames is None or not {"phase", *COUNTERS}.issubset(reader.fieldnames):
             raise ValueError("missing shutdown counter columns")
         samples = []
         for row in reader:
@@ -30,20 +34,28 @@ def read_samples(path):
             sample = {counter: int(row[counter]) for counter in COUNTERS}
             if any(value < 0 for value in sample.values()):
                 raise ValueError(f"negative counter on CSV line {reader.line_num}")
-            samples.append(sample)
+            samples.append((row["phase"], sample))
     return samples
 
 
 def check_shutdown(page, samples):
-    # Every page samples immediately before closing. The reclamation page also
-    # samples its baseline and loaded heap.
-    expected_rows = 5 if page == RECLAMATION_PAGE else 3
-    if len(samples) != expected_rows:
-        raise ValueError(f"expected {expected_rows} CSV samples, got {len(samples)}")
-    closing, before, after = samples[-3:]
-    print("shutdown memory stats (closing -> before drain -> after runtime free)")
+    page_samples = ["page"] * (3 if page == RECLAMATION_PAGE else 1)
+    expected_phases = page_samples + [
+        "before_drain",
+        "after_drain",
+        "after_shutdown_gc",
+        "after_force_free",
+    ]
+    phases = [phase for phase, _ in samples]
+    if phases != expected_phases:
+        raise ValueError(f"expected CSV phases {expected_phases}, got {phases}")
+
+    samples = [sample for _, sample in samples]
+    closing, before, after_drain, after_gc, after_force_free = samples[-5:]
+    print("shutdown memory stats (page -> before drain -> after drain -> after GC -> after force free)")
     for counter in COUNTERS:
-        print(f"  {counter}: {closing[counter]} -> {before[counter]} -> {after[counter]}")
+        counts = (sample[counter] for sample in (closing, before, after_drain, after_gc, after_force_free))
+        print(f"  {counter}: " + " -> ".join(map(str, counts)))
 
     # Each page has already asserted its expected live heap in-page. Use its
     # own closing counts to check the live teardown sample without fixing the
@@ -55,9 +67,27 @@ def check_shutdown(page, samples):
         if not minimum <= actual <= maximum:
             raise ValueError(f"{counter} before drain: expected [{minimum}, {maximum}], got {actual}")
 
-    for counter in COUNTERS:
-        if after[counter] != 0:
-            raise ValueError(f"{counter} after runtime free: expected 0, got {after[counter]}")
+    for counter in ("pool_count", "pool_size"):
+        if after_drain[counter] != 0:
+            raise ValueError(f"{counter} after drain: expected 0, got {after_drain[counter]}")
+
+    for counter in STUB_COUNTERS:
+        initial = after_drain[counter]
+        remaining = after_gc[counter]
+        if initial == 0:
+            raise ValueError(f"{counter} after drain: expected a positive baseline for shutdown GC")
+        limit = initial * (100 - MIN_STUB_GC_DROP_PERCENT) // 100
+        if remaining > limit:
+            raise ValueError(
+                f"{counter} after shutdown GC: expected at least {MIN_STUB_GC_DROP_PERCENT}% "
+                f"reduction from {initial} (at most {limit} remaining), got {remaining}"
+            )
+
+    for counter in (*STUB_COUNTERS, "obj_count"):
+        if after_force_free[counter] != 0:
+            raise ValueError(
+                f"{counter} after force free: expected 0, got {after_force_free[counter]}"
+            )
 
     if page == RECLAMATION_PAGE:
         check_reclamation(samples[0], samples[1], before)

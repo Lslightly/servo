@@ -31,6 +31,7 @@
         // 所有快照取完再断言。
         for (var i = 0; i < N; i++) {
             MB.expect("create N elements", i + 1, MB.delta(recs[i], base, "objects"));
+            MB.expect("createElement leaves no extra JSDomStub", 0, MB.delta(recs[i], base, "stubs"));
         }
         MB.finish("06-createElement-very-basic");
     </script>
