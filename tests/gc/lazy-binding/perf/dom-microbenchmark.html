@@ -6,6 +6,10 @@
 <div id="work"></div>
 <script>
 (function () {
+  if (window.runtime !== undefined) {
+    console.error("[FAIL] window.runtime must be undefined during benchmarking");
+    return;
+  }
   var doc = document, host = doc.getElementById("bench-host"), work = doc.getElementById("work");
   var element = doc.createElement("div");
   element.id = "bench-element";

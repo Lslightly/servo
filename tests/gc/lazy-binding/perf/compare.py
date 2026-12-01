@@ -13,6 +13,8 @@ from statistics import median
 from tempfile import mkdtemp
 from urllib.parse import urlencode
 
+from materialize_stats_probe import require_stats_disabled
+
 
 def paired_statistics(baseline, candidate):
     if 0 in baseline:
@@ -47,9 +49,14 @@ def main():
         "--baseline-binary",
         type=Path,
         required=True,
-        help="path to the baseline servoshell",
+        help="baseline QuickJS build with materialize_stats disabled",
     )
-    parser.add_argument("--binary", type=Path, default=root / "target/release/servoshell")
+    parser.add_argument(
+        "--binary",
+        type=Path,
+        default=root / "target/release/servoshell",
+        help="candidate QuickJS build with materialize_stats disabled",
+    )
     parser.add_argument("--runs", type=int, default=5, help="process runs per build")
     parser.add_argument("--case", help="exact benchmark name (default: run the full page)")
     parser.add_argument("--timeout", type=int, default=120, help="seconds per process")
@@ -70,6 +77,8 @@ def main():
     if args.case is not None:
         page += "?" + urlencode({"case": args.case})
     prefs = root / "resources/wpt-prefs.json"
+    benchmark_prefs = directory.parent / "runtime/prefs.json"
+    require_stats_disabled(binaries, prefs, logs, timeout=args.timeout)
     samples = {label: {} for label in binaries}
     expected = None
     for run in range(1, args.runs + 1):
@@ -80,7 +89,8 @@ def main():
             with log.open("w") as output:
                 try:
                     subprocess.run(
-                        [binaries[label], "-z", "--exit", "--prefs-file", prefs, page],
+                        [binaries[label], "-z", "--exit", "--prefs-file", prefs,
+                         "--prefs-file", benchmark_prefs, page],
                         stdout=output,
                         stderr=subprocess.STDOUT,
                         timeout=args.timeout,
