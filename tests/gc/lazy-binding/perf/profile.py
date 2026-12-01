@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import argparse
+import os
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
+
+
+CASES = {
+    "element-id": "el.id",
+    "document-body": "document.body",
+    "parent-node": "el.parentNode",
+    "set-attribute": "el.setAttribute",
+    "get-element-by-id": "document.getElementById",
+    "parse": "parse 20k spans (innerHTML)",
+    "parse-walk": "parse 20k + walk children",
+    "query-selector-all": "querySelectorAll 20k fresh",
+    "create-append": "createElement+append 20k",
+    "clone-walk": "cloneNode(true) 20k + walk",
+}
+
+
+def main():
+    directory = Path(__file__).resolve().parent
+    root = directory.parents[3]
+    parser = argparse.ArgumentParser(description="Record one Samply profile per case and build.")
+    parser.add_argument("--baseline-binary", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, default=root / "target/release/servoshell")
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--case", choices=CASES, action="append", help="repeat to select multiple cases")
+    parser.add_argument("--iterations", type=int, default=5, help="fresh processes per profile")
+    args = parser.parse_args()
+    if args.iterations < 1:
+        parser.error("--iterations must be positive")
+
+    binaries = {"baseline": args.baseline_binary.resolve(), "candidate": args.binary.resolve()}
+    for binary in binaries.values():
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            parser.error(f"binary is not executable: {binary}")
+
+    output_dir = args.output_dir.resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    page = (directory / "dom-microbenchmark.html").as_uri()
+    prefs = root / "resources/wpt-prefs.json"
+    with TemporaryDirectory(prefix="servo-profile-") as config:
+        env = dict(os.environ, XDG_CONFIG_HOME=config)
+        for key in dict.fromkeys(args.case or CASES):
+            case = CASES[key]
+            url = page + "?" + urlencode({"case": case})
+            for label, binary in binaries.items():
+                profile = output_dir / f"{key}.{label}.json.gz"
+                log = output_dir / f"{key}.{label}.record.log"
+                if profile.exists():
+                    parser.error(f"profile already exists: {profile}")
+                print(f"Recording {label} | {case}", flush=True)
+                command = [
+                    "samply", "record", "--save-only", "--unstable-presymbolicate",
+                    "--iteration-count", str(args.iterations),
+                    "--profile-name", f"{label} | {case}",
+                    "-o", profile, "--", binary, "-z", "--exit", "--prefs-file", prefs, url,
+                ]
+                with log.open("w", encoding="utf-8") as stream:
+                    try:
+                        subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT, check=True)
+                    except (OSError, subprocess.CalledProcessError) as error:
+                        raise SystemExit(f"{error}\nSee {log}") from error
+                text = log.read_text(encoding="utf-8", errors="replace")
+                if not profile.is_file() or text.count(f"[BENCH] {case} ") != args.iterations:
+                    raise SystemExit(f"Missing profile or incomplete benchmark output. See {log}")
+
+
+if __name__ == "__main__":
+    main()
