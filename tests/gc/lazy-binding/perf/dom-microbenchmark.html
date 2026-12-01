@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>lazy binding bench</title>
+<body>
+<div id="bench-host"><span id="bench-target">benchmark</span></div>
+<div id="work"></div>
+<script>
+(function () {
+  var doc = document, host = doc.getElementById("bench-host"), work = doc.getElementById("work");
+  var element = doc.createElement("div");
+  element.id = "bench-element";
+  host.appendChild(element);
+  var selectedCase = new URLSearchParams(location.search).get("case");
+  var matched = false;
+  var sink = 0;
+  function measure(name, iterations, operation) {
+    if (selectedCase !== null && selectedCase !== name) return;
+    matched = true;
+    var warmup = Math.min(iterations, 10000);
+    for (var i = 0; i < warmup; i++) sink ^= operation() | 0;
+    var start = performance.now();
+    for (var i = 0; i < iterations; i++) sink ^= operation() | 0;
+    console.log("[BENCH] " + name + " " + (performance.now() - start).toFixed(3));
+  }
+  function once(name, setup, operation) {
+    if (selectedCase !== null && selectedCase !== name) return;
+    matched = true;
+    var total = 0;
+    for (var r = 0; r < 5; r++) {
+      setup();
+      var start = performance.now();
+      sink ^= operation() | 0;
+      total += performance.now() - start;
+    }
+    console.log("[BENCH] " + name + " " + total.toFixed(3));
+  }
+  var html = "<span></span>".repeat(20000);
+  measure("el.id", 1000000, function () { return element.id.length; });
+  measure("document.body", 1000000, function () { return doc.body ? doc.body.nodeType : 0; }); // TODO: 分析为什么只第一次materialize但劣化这么多
+  measure("el.parentNode", 1000000, function () { return element.parentNode ? element.parentNode.nodeType : 0; });
+  measure("el.setAttribute", 500000, function () { element.setAttribute("a", "b"); return 0; });
+  measure("document.getElementById", 1000000, function () { return doc.getElementById("bench-target") ? 1 : 0; });
+  once("parse 20k spans (innerHTML)", function () { work.textContent = ""; }, function () {
+    work.innerHTML = html;
+    return work.childNodes.length;
+  });
+  once("parse 20k + walk children", function () { work.textContent = ""; }, function () {
+    work.innerHTML = html;
+    var n = 0;
+    for (var c = work.firstChild; c; c = c.nextSibling) n++;
+    return n;
+  });
+  function queryAndReadNodes() {
+    var l = work.querySelectorAll("span"), n = 0;
+    for (var i = 0; i < l.length; i++) n += l[i].nodeType;
+    return n;
+  }
+  once("querySelectorAll 20k fresh", function () { work.textContent = ""; work.innerHTML = html; }, queryAndReadNodes);
+  if (selectedCase === "querySelectorAll 20k build + read") {
+    once(selectedCase, function () { work.textContent = ""; }, function () {
+      work.innerHTML = html;
+      return queryAndReadNodes();
+    }); // TODO: 静态/动态懒绑定开关
+  } // TODO: 20000个节点，只访问20%，看总体收益
+  once("createElement+append 20k", function () { work.textContent = ""; }, function () {
+    for (var i = 0; i < 20000; i++) work.appendChild(doc.createElement("span")); // TODO: 特化优化createXXX路径，防止DOMStub对象创建
+    return 0;
+  });
+  once("cloneNode(true) 20k + walk", function () { work.textContent = ""; work.innerHTML = html; }, function () {
+    var c = work.cloneNode(true), n = 0;
+    for (var e = c.firstChild; e; e = e.nextSibling) n++;
+    return n;
+  });
+  if (!matched) throw new Error("Unknown benchmark case: " + selectedCase);
+  console.log("[BENCH-END] sink=" + sink);
+})();
+</script>
