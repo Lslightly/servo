@@ -10,6 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
+from materialize_stats_probe import require_stats_disabled
+
 
 CASES = {
     "element-id": "el.id",
@@ -29,8 +31,18 @@ def main():
     directory = Path(__file__).resolve().parent
     root = directory.parents[3]
     parser = argparse.ArgumentParser(description="Record one Samply profile per case and build.")
-    parser.add_argument("--baseline-binary", type=Path, required=True)
-    parser.add_argument("--binary", type=Path, default=root / "target/release/servoshell")
+    parser.add_argument(
+        "--baseline-binary",
+        type=Path,
+        required=True,
+        help="baseline QuickJS build with materialize_stats disabled",
+    )
+    parser.add_argument(
+        "--binary",
+        type=Path,
+        default=root / "target/release/servoshell",
+        help="candidate QuickJS build with materialize_stats disabled",
+    )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--case", choices=CASES, action="append", help="repeat to select multiple cases")
     parser.add_argument("--iterations", type=int, default=5, help="fresh processes per profile")
@@ -47,8 +59,10 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     page = (directory / "dom-microbenchmark.html").as_uri()
     prefs = root / "resources/wpt-prefs.json"
+    benchmark_prefs = directory.parent / "runtime/prefs.json"
     with TemporaryDirectory(prefix="servo-profile-") as config:
         env = dict(os.environ, XDG_CONFIG_HOME=config)
+        require_stats_disabled(binaries, prefs, output_dir, env=env)
         for key in dict.fromkeys(args.case or CASES):
             case = CASES[key]
             url = page + "?" + urlencode({"case": case})
@@ -62,7 +76,8 @@ def main():
                     "samply", "record", "--save-only", "--unstable-presymbolicate",
                     "--iteration-count", str(args.iterations),
                     "--profile-name", f"{label} | {case}",
-                    "-o", profile, "--", binary, "-z", "--exit", "--prefs-file", prefs, url,
+                    "-o", profile, "--", binary, "-z", "--exit", "--prefs-file", prefs,
+                    "--prefs-file", benchmark_prefs, url,
                 ]
                 with log.open("w", encoding="utf-8") as stream:
                     try:
