@@ -174,8 +174,8 @@ def main():
     page = (directory / "dom-microbenchmark.html").as_uri()
     if args.case is not None:
         page += "?" + urlencode({"case": args.case})
+    commands = {label: [str(binary), "-z", "--exit", page] for label, binary in binaries.items()}
     prefs = root / "resources/wpt-prefs.json"
-    benchmark_prefs = directory.parent / "runtime/prefs.json"
     require_stats_disabled(binaries, prefs, logs, timeout=args.timeout)
     metadata = {
         "servo": servo_version,
@@ -184,6 +184,7 @@ def main():
         "run_time_source": "benchmark runner clock",
         "version_notes": "Git revisions describe the current checkouts. Both binaries passed the feature probe.",
         "binaries": {label: str(binary) for label, binary in binaries.items()},
+        "commands": commands,
         "runs": args.runs,
         "case": args.case,
     }
@@ -199,8 +200,7 @@ def main():
             with log.open("w") as output:
                 try:
                     subprocess.run(
-                        [binaries[label], "-z", "--exit", "--prefs-file", prefs,
-                         "--prefs-file", benchmark_prefs, page],
+                        commands[label],
                         stdout=output,
                         stderr=subprocess.STDOUT,
                         timeout=args.timeout,
