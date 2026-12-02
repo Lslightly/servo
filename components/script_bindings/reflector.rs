@@ -134,11 +134,10 @@ impl<T> Reflector<T> {
         // A `JSDomStub` is not a `JSObject`: handing it out as one makes QuickJS read the stub's
         // fields as `JSObject` fields. Materialize before calling this.
         #[cfg(feature = "js-quickjs")]
-        unsafe {
-            if JS_IsDomStub(self.object.get()) {
-                panic!("get_jsobject() called on a reflector whose object is a JSDomStub");
-            }
-        }
+        debug_assert!(
+            !unsafe { JS_IsDomStub(self.object.get()) },
+            "get_jsobject() called on a reflector whose object is a JSDomStub"
+        );
         // We're rooted, so it's safe to hand out a handle to object in Heap
         unsafe { HandleObject::from_raw(self.object.handle()) }
     }
