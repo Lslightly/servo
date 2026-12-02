@@ -101,7 +101,10 @@ def main():
                     except (OSError, subprocess.CalledProcessError) as error:
                         raise SystemExit(f"{error}\nSee {log}") from error
                 text = log.read_text(encoding="utf-8", errors="replace")
-                if not profile.is_file() or text.count(f"[BENCH] {case} ") != args.iterations:
+                measured_runs = sum(
+                    line.rpartition(" ")[0] == f"[BENCH] {case}" for line in text.splitlines()
+                )
+                if not profile.is_file() or measured_runs != args.iterations:
                     raise SystemExit(f"Missing profile or incomplete benchmark output. See {log}")
 
 
