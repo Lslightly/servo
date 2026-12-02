@@ -104,7 +104,7 @@ def write_report(logs):
             "base_median_ms",
             "cand_median_ms",
             "delta_of_medians (%)",
-            "median_pair_delta (%)",
+            "median_of_pair_delta (%)",
             "ci95_lower (%)",
             "ci95_upper (%)",
             "sign_test_p",
@@ -210,8 +210,8 @@ def main():
                     raise SystemExit(f"{log}: {error}")
             cases = list(read_samples(log, expected))
             if expected is None:
-                if len(cases) != 16:
-                    raise SystemExit(f"{log}: expected 16 benchmark cases")
+                if len(cases) != 18:
+                    raise SystemExit(f"{log}: expected 18 benchmark cases")
                 expected = cases
 
     write_report(logs)

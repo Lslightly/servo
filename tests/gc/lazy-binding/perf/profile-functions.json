@@ -53,6 +53,22 @@
         "include_group": "materialize"
       }
     },
+    "NodeType": {
+      "type_id": {
+        "include_group": "NodeType",
+        "under": null,
+        "address_ranges": {
+          "de8c91831934ce126bccd39f914ac28ad846e48f": ["0x39e0521", "0x39e0541"],
+          "5c5412f81bc962a415be42e91deb5930ddfa254b": ["0x4e53331", "0x4e53352"]
+        }
+      },
+      "get_dom_class": {
+        "include": ["script_bindings::conversions::get_dom_class"]
+      },
+      "JS_GetDomStubDomPtr": {
+        "include": ["mozjs::quickjs::JS_GetDomStubDomPtr", "JS_GetDomStubDomPtr"]
+      }
+    },
     "walk": {
       "materialize": {
         "include_group": "materialize"
@@ -88,6 +104,8 @@
     "element-id-first-access": "element-id",
     "document-body-first-access": "document-body",
     "parent-node-first-access": "parent-node",
+    "parent-node-only": "parent-node",
+    "parent-node-type-only": "parent-node",
     "get-element-by-id-first-access": "get-element-by-id",
     "query-selector-all-build-read-all": "query-selector-all",
     "query-selector-all-build-read-20": "query-selector-all"
@@ -114,6 +132,9 @@
       ]
     },
     "parent-node": {
+      "NodeType": [
+        "<script::dom::node::node::Node as script_bindings::codegen::GenericBindings::NodeBinding::Node_Binding::NodeMethods<script::dom::bindings::codegen::DomTypeHolder::DomTypeHolder>>::NodeType"
+      ],
       "js-call-internal-other": {
         "include": ["JS_CallInternal"],
         "exclude_groups": ["getter","node-type"]

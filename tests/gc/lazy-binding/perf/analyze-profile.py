@@ -41,27 +41,46 @@ def stack_matches(thread, symbols, prefixes, subgroups):
         name = strings[funcs["name"][func]]
         resource = funcs["resource"][func]
         lib = resources["lib"][resource] if resource is not None and resource >= 0 else None
-        names = symbols[lib].get(frames["address"][frame]) if lib is not None and lib >= 0 else None
+        address = frames["address"][frame]
+        names = symbols[lib].get(address) if lib is not None and lib >= 0 else None
         unresolved = names is None and name.startswith("0x")
         matches = frozenset(prefix for prefix in prefixes
                             if any(symbol.startswith(prefix) for symbol in (names or {name})))
-        frame_matches.append((matches, unresolved))
+        frame_matches.append((matches, unresolved, lib, address))
 
     stacks = thread["stackTable"]
     masks = []
     for frame, parent in zip(stacks["frame"], stacks["prefix"], strict=True):
-        matches, unresolved = frame_matches[frame]
+        matches, unresolved, lib, address = frame_matches[frame]
         parent_matches, parent_unresolved, children = (
             masks[parent] if parent is not None else (frozenset(), False, frozenset())
         )
         children = children | {
-            key for key, (include, under, without_ancestor) in subgroups.items()
+            key for key, (include, under, without_ancestor, address_range) in subgroups.items()
             if matches.intersection(include)
             and (under is None or parent_matches.intersection(under))
             and parent_matches.isdisjoint(without_ancestor)
+            and (address_range is None or
+                 (lib == address_range[0] and address_range[1] <= address < address_range[2]))
         }
         masks.append((matches | parent_matches, unresolved or parent_unresolved, children))
     return masks
+
+
+def resolve_subgroup_ranges(libs, subgroups):
+    resolved = {}
+    for key, (include, under, without_ancestor, ranges) in subgroups.items():
+        if ranges is None:
+            resolved[key] = include, under, without_ancestor, None
+            continue
+        # An inlined region is specific to a linked binary. Leave it unavailable for other builds.
+        for lib, library in enumerate(libs):
+            bounds = ranges.get(library["codeId"])
+            if bounds is not None:
+                start, end = (int(bound, 0) for bound in bounds)
+                resolved[key] = include, under, without_ancestor, (lib, start, end)
+                break
+    return resolved
 
 
 def summarize(profile_dir, case, build, groups, exclusions, subgroups):
@@ -72,8 +91,9 @@ def summarize(profile_dir, case, build, groups, exclusions, subgroups):
     if profile["meta"]["sampleUnits"].get("threadCPUDelta") != "µs":
         raise ValueError(f"{stem}: expected threadCPUDelta in microseconds")
     symbols = load_symbols(profile["libs"], sidecar)
+    subgroups = resolve_subgroup_ranges(profile["libs"], subgroups)
     prefixes = {prefix for group in groups.values() for prefix in group}
-    prefixes.update(prefix for include, _, _ in subgroups.values() for prefix in include)
+    prefixes.update(prefix for include, _, _, _ in subgroups.values() for prefix in include)
     threads = [thread for thread in profile["threads"] if thread["name"].startswith("Script#")]
     if not threads or len({thread["pid"] for thread in threads}) != len(threads):
         raise ValueError(f"{stem}: expected one script thread per process")
@@ -157,6 +177,7 @@ def main():
                     groups[rule["include_group"]] if "include_group" in rule else rule["include"],
                     groups[ancestor] if ancestor is not None else None,
                     groups[rule["without_ancestor"]] if "without_ancestor" in rule else (),
+                    rule.get("address_ranges"),
                 )
         baseline, candidate = (
             summarize(args.profile_dir, case, build, groups, exclusions, subgroups)
@@ -170,14 +191,20 @@ def main():
             name, child = key
             b_count, b_cpu, b_seen, b_total, b_unresolved, b_total_cpu = baseline
             c_count, c_cpu, c_seen, c_total, c_unresolved, c_total_cpu = candidate
-            b_ms = median(b_cpu[key]) / 1000
-            c_ms = median(c_cpu[key]) / 1000
+            b_values, c_values = b_cpu.get(key), c_cpu.get(key)
+            b_ms = median(b_values) / 1000 if b_values is not None else None
+            c_ms = median(c_values) / 1000 if c_values is not None else None
             rows.append((
-                case, name, child, len(b_cpu[key]), len(c_cpu[key]),
-                b_count[key], c_count[key], f"{b_ms:.3f}", f"{c_ms:.3f}", f"{c_ms - b_ms:+.3f}",
-                median_cpu_share(b_cpu[key], b_total_cpu), median_cpu_share(c_cpu[key], c_total_cpu),
-                median_cpu_share(b_cpu[key], b_cpu[name, ""]) if child else "",
-                median_cpu_share(c_cpu[key], c_cpu[name, ""]) if child else "",
+                case, name, child, len(b_total_cpu), len(c_total_cpu),
+                b_count[key] if b_values is not None else "n/a",
+                c_count[key] if c_values is not None else "n/a",
+                f"{b_ms:.3f}" if b_ms is not None else "n/a",
+                f"{c_ms:.3f}" if c_ms is not None else "n/a",
+                f"{c_ms - b_ms:+.3f}" if b_ms is not None and c_ms is not None else "n/a",
+                median_cpu_share(b_values, b_total_cpu) if b_values is not None else "n/a",
+                median_cpu_share(c_values, c_total_cpu) if c_values is not None else "n/a",
+                median_cpu_share(b_values, b_cpu[name, ""]) if child and b_values is not None else "",
+                median_cpu_share(c_values, c_cpu[name, ""]) if child and c_values is not None else "",
                 b_total, c_total, b_unresolved, c_unresolved,
                 " | ".join(prefix for prefix in prefixes if prefix not in b_seen),
                 " | ".join(prefix for prefix in prefixes if prefix not in c_seen),

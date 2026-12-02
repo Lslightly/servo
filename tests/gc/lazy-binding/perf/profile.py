@@ -21,6 +21,8 @@ CASES = {
     "document-body": "document.body",
     "parent-node-first-access": "el.parentNode (with first access)",
     "parent-node": "el.parentNode",
+    "parent-node-only": "el.parentNode only",
+    "parent-node-type-only": "parent.nodeType only",
     "set-attribute": "el.setAttribute",
     "get-element-by-id-first-access": "document.getElementById (with first access)",
     "get-element-by-id": "document.getElementById",
