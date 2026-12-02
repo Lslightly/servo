@@ -189,6 +189,8 @@ def main():
     }
     (logs / "meta.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     expected = [args.case] if args.case is not None else None
+    if args.case in ("el.id", "document.body", "el.parentNode", "document.getElementById"):
+        expected.insert(0, args.case + " (with first access)")
     for run in range(1, args.runs + 1):
         order = list(binaries) if run % 2 else list(reversed(binaries))
         for label in order:
@@ -208,8 +210,8 @@ def main():
                     raise SystemExit(f"{log}: {error}")
             cases = list(read_samples(log, expected))
             if expected is None:
-                if len(cases) != 10:
-                    raise SystemExit(f"{log}: expected 10 benchmark cases")
+                if len(cases) != 16:
+                    raise SystemExit(f"{log}: expected 16 benchmark cases")
                 expected = cases
 
     write_report(logs)

@@ -125,12 +125,20 @@ def main():
     parser.add_argument("--output", type=Path, help="CSV path (default: inclusive-comparison.csv in profile_dir)")
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
-    cases = args.case or config["cases"]
+    aliases = config.get("case_aliases", {})
+    cases = args.case or [
+        case for case in config["cases"] | aliases
+        if any((args.profile_dir / f"{case}.{build}.json.gz").is_file()
+               for build in ("baseline", "candidate"))
+    ]
+    if not cases:
+        parser.error("no configured profiles found")
     rows = []
     for case in cases:
-        if case not in config["cases"]:
+        configured_case = aliases.get(case, case)
+        if configured_case not in config["cases"]:
             parser.error(f"unknown case: {case}")
-        rules = config["common"] | config["cases"][case]
+        rules = config["common"] | config["cases"][configured_case]
         groups = {
             name: rule["include"] if isinstance(rule, dict) else rule
             for name, rule in rules.items()

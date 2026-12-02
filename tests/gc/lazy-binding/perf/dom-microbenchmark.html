@@ -18,10 +18,8 @@
   var matched = false;
   var sink = 0;
   function measure(name, iterations, operation) {
-    if (selectedCase !== null && selectedCase !== name) return;
+    if (selectedCase !== null && selectedCase !== name && selectedCase + " (with first access)" !== name) return;
     matched = true;
-    var warmup = Math.min(iterations, 10000);
-    for (var i = 0; i < warmup; i++) sink ^= operation() | 0;
     var start = performance.now();
     for (var i = 0; i < iterations; i++) sink ^= operation() | 0;
     console.log("[BENCH] " + name + " " + (performance.now() - start).toFixed(3));
@@ -38,16 +36,36 @@
     }
     console.log("[BENCH] " + name + " " + total.toFixed(3));
   }
-  var html = "<span></span>".repeat(20000);
+
+  // property access. Expection: first access is slow for lazy-binding. Then subsequent access is as fast as baseline.
+  measure("el.id (with first access)", 1000000, function () { return element.id.length; }); // with first JS access.
   measure("el.id", 1000000, function () { return element.id.length; });
-  measure("document.body", 1000000, function () { return doc.body ? doc.body.nodeType : 0; }); // TODO: 分析为什么只第一次materialize但劣化这么多
+  measure("document.body (with first access)", 1000000, function () { return doc.body ? doc.body.nodeType : 0; }); // with first JS access.
+  measure("document.body", 1000000, function () { return doc.body ? doc.body.nodeType : 0; }); // no JS first access
+  measure("el.parentNode (with first access)", 1000000, function () { return element.parentNode ? element.parentNode.nodeType : 0; });
   measure("el.parentNode", 1000000, function () { return element.parentNode ? element.parentNode.nodeType : 0; });
-  measure("el.setAttribute", 500000, function () { element.setAttribute("a", "b"); return 0; });
+  measure("document.getElementById (with first access)", 1000000, function () { return doc.getElementById("bench-target") ? 1 : 0; });
   measure("document.getElementById", 1000000, function () { return doc.getElementById("bench-target") ? 1 : 0; });
+
+  // set attribute. Expectation: as fast as baseline
+  measure("el.setAttribute", 500000, function () { element.setAttribute("a", "b"); return 0; });
+
+  // TODO: 静态/动态懒绑定开关
+
+  // createElement then append. Expectation: as fast as baseline
+  once("createElement+append 20k", function () { work.textContent = ""; }, function () {
+    for (var i = 0; i < 20000; i++) work.appendChild(doc.createElement("span")); // TODO: 特化优化createXXX路径，防止DOMStub对象创建
+    return 0;
+  });
+
+  var html = "<span></span>".repeat(20000);
+
+  // parse 20k spans. Expectation: because lazy-binding don't create JSObject and only create JSDomStub, it should be faster than baseline.
   once("parse 20k spans (innerHTML)", function () { work.textContent = ""; }, function () {
     work.innerHTML = html;
     return work.childNodes.length;
   });
+  // parse 20k spans then walk children. Expectation: lazy-binding don't create JSObject first. But then walk children will trigger lazy-binding and create JSObject. So it should be slower than baseline.
   once("parse 20k + walk children", function () { work.textContent = ""; }, function () {
     work.innerHTML = html;
     var n = 0;
@@ -59,17 +77,22 @@
     for (var i = 0; i < l.length; i++) n += l[i].nodeType;
     return n;
   }
-  once("querySelectorAll 20k fresh", function () { work.textContent = ""; work.innerHTML = html; }, queryAndReadNodes);
-  if (selectedCase === "querySelectorAll 20k build + read") {
-    once(selectedCase, function () { work.textContent = ""; }, function () {
-      work.innerHTML = html;
-      return queryAndReadNodes();
-    }); // TODO: 静态/动态懒绑定开关
-  } // TODO: 20000个节点，只访问20%，看总体收益
-  once("createElement+append 20k", function () { work.textContent = ""; }, function () {
-    for (var i = 0; i < 20000; i++) work.appendChild(doc.createElement("span")); // TODO: 特化优化createXXX路径，防止DOMStub对象创建
-    return 0;
+  // querySelectorAll 20k then read all. Expectation: lazy-binding don't create JSObject first. But then read all will trigger lazy-binding and create JSObject. So it should be slower than baseline.
+  once("querySelectorAll 20k read all", function () { work.textContent = ""; work.innerHTML = html; }, queryAndReadNodes);
+  // build 20k then read all. Expectation: there is time saving in build. The gap between lazy-binding and baseline should be smaller than the previous case.
+  once("querySelectorAll 20k build + read all", function () { work.textContent = ""; }, function () {
+    work.innerHTML = html;
+    return queryAndReadNodes();
   });
+  // build 20k then read 20%. Expectation: the gap between lazy-binding and baseline should be smaller than the previous case.
+  once("querySelectorAll 20k build + read 20%", function () { work.textContent = ""; }, function () {
+    work.innerHTML = html;
+    var list = work.querySelectorAll("span"), sum = 0;
+    var count = Math.floor(list.length / 5);
+    for (var i = 0; i < count; i++) sum += list[i].nodeType;
+    return sum;
+  });
+  // cloneNode 20k then walk children. Expectation: lazy-binding don't create JSObject first. But then walk children will trigger lazy-binding and create JSObject. So it should be slower than baseline.
   once("cloneNode(true) 20k + walk", function () { work.textContent = ""; work.innerHTML = html; }, function () {
     var c = work.cloneNode(true), n = 0;
     for (var e = c.firstChild; e; e = e.nextSibling) n++;
