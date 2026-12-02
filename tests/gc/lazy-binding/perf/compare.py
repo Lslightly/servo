@@ -163,7 +163,12 @@ def main():
         if not binary.is_file():
             parser.error(f"binary not found: {binary}")
 
-    servo_version = repository_version(root, ":(exclude)servo-quickjs")
+    servo_version = repository_version(
+        root,
+        ":(top,exclude)servo-quickjs",
+        ":(top,exclude,literal).gitignore",
+        ":(top,exclude,literal)Cargo.lock",
+    )
     quickjs = root / "servo-quickjs"
     quickjs_version = repository_version(quickjs) if (quickjs / ".git").exists() else None
     started = datetime.now().astimezone()
