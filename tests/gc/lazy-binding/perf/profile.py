@@ -15,14 +15,20 @@ from materialize_stats_probe import require_stats_disabled
 
 
 CASES = {
+    "element-id-first-access": "el.id (with first access)",
     "element-id": "el.id",
+    "document-body-first-access": "document.body (with first access)",
     "document-body": "document.body",
+    "parent-node-first-access": "el.parentNode (with first access)",
     "parent-node": "el.parentNode",
     "set-attribute": "el.setAttribute",
+    "get-element-by-id-first-access": "document.getElementById (with first access)",
     "get-element-by-id": "document.getElementById",
     "parse": "parse 20k spans (innerHTML)",
     "parse-walk": "parse 20k + walk children",
-    "query-selector-all": "querySelectorAll 20k fresh",
+    "query-selector-all": "querySelectorAll 20k read all",
+    "query-selector-all-build-read-all": "querySelectorAll 20k build + read all",
+    "query-selector-all-build-read-20": "querySelectorAll 20k build + read 20%",
     "create-append": "createElement+append 20k",
     "clone-walk": "cloneNode(true) 20k + walk",
 }

@@ -84,6 +84,14 @@
       }
     }
   },
+  "case_aliases": {
+    "element-id-first-access": "element-id",
+    "document-body-first-access": "document-body",
+    "parent-node-first-access": "parent-node",
+    "get-element-by-id-first-access": "get-element-by-id",
+    "query-selector-all-build-read-all": "query-selector-all",
+    "query-selector-all-build-read-20": "query-selector-all"
+  },
   "cases": {
     "element-id": {
       "js-call-internal-other": {
