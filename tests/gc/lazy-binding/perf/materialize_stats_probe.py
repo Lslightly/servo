@@ -24,6 +24,9 @@ def require_stats_disabled(binaries, prefs, log_dir, *, timeout=120, env=None):
             raise SystemExit(f"{label} materialize_stats probe failed: {error}. See {log}") from error
 
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        if label == "baseline" and "[INFO] window.runtime is unavailable" in lines:
+            print(f"{label}: legacy build without window.runtime", flush=True)
+            continue
         if "[PASS] materialize_stats is disabled" not in lines:
             reason = next(
                 (line.removeprefix("[FAIL] ") for line in lines if line.startswith("[FAIL] ")),
