@@ -6,8 +6,9 @@
 import argparse
 import os
 import subprocess
+from datetime import datetime
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from urllib.parse import urlencode
 
 from materialize_stats_probe import require_stats_disabled
@@ -43,7 +44,7 @@ def main():
         default=root / "target/release/servoshell",
         help="candidate QuickJS build with materialize_stats disabled",
     )
-    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, help="override the timestamped local test results directory")
     parser.add_argument("--case", choices=CASES, action="append", help="repeat to select multiple cases")
     parser.add_argument("--iterations", type=int, default=5, help="fresh processes per profile")
     args = parser.parse_args()
@@ -55,8 +56,15 @@ def main():
         if not binary.is_file() or not os.access(binary, os.X_OK):
             parser.error(f"binary is not executable: {binary}")
 
-    output_dir = args.output_dir.resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
+    if args.output_dir is None:
+        log_root = root / "local-debug/logs/local-tests"
+        log_root.mkdir(parents=True, exist_ok=True)
+        started = datetime.now().astimezone()
+        output_dir = Path(mkdtemp(prefix=f"{started:%Y%m%d-%H%M%S}-lazy-binding-profile-", dir=log_root))
+    else:
+        output_dir = args.output_dir.resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Results: {output_dir}", flush=True)
     page = (directory / "dom-microbenchmark.html").as_uri()
     prefs = root / "resources/wpt-prefs.json"
     benchmark_prefs = directory.parent / "runtime/prefs.json"
