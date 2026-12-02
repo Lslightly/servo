@@ -44,6 +44,11 @@
   measure("document.body", 1000000, function () { return doc.body ? doc.body.nodeType : 0; }); // no JS first access
   measure("el.parentNode (with first access)", 1000000, function () { return element.parentNode ? element.parentNode.nodeType : 0; });
   measure("el.parentNode", 1000000, function () { return element.parentNode ? element.parentNode.nodeType : 0; });
+  if (selectedCase === null || selectedCase === "el.parentNode only" || selectedCase === "parent.nodeType only") {
+    var parent = element.parentNode;
+    measure("el.parentNode only", 1000000, function () { return element.parentNode ? 1 : 0; });
+    measure("parent.nodeType only", 1000000, function () { return parent.nodeType; });
+  }
   measure("document.getElementById (with first access)", 1000000, function () { return doc.getElementById("bench-target") ? 1 : 0; });
   measure("document.getElementById", 1000000, function () { return doc.getElementById("bench-target") ? 1 : 0; });
 
