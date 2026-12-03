@@ -168,6 +168,10 @@ def main():
         ":(top,exclude)servo-quickjs",
         ":(top,exclude,literal).gitignore",
         ":(top,exclude,literal)Cargo.lock",
+        ":(top,exclude,literal)uv.lock",
+        ":(top,exclude,literal)tests/local",
+        ":(top,exclude,literal)tests/gc/lazy-binding/perf/README.md",
+        ":(top,exclude,literal)tests/gc/lazy-binding/perf/compare.py",
     )
     quickjs = root / "servo-quickjs"
     quickjs_version = repository_version(quickjs) if (quickjs / ".git").exists() else None
