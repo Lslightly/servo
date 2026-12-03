@@ -14,11 +14,14 @@
   var element = doc.createElement("div");
   element.id = "bench-element";
   host.appendChild(element);
-  var selectedCase = new URLSearchParams(location.search).get("case");
+  var params = new URLSearchParams(location.search);
+  var selectedCase = params.get("case");
+  var exactCase = params.has("exact");
   var matched = false;
   var sink = 0;
   function measure(name, iterations, operation) {
-    if (selectedCase !== null && selectedCase !== name && selectedCase + " (with first access)" !== name) return;
+    if (selectedCase !== null && selectedCase !== name &&
+        (exactCase || selectedCase + " (with first access)" !== name)) return;
     matched = true;
     var start = performance.now();
     for (var i = 0; i < iterations; i++) sink ^= operation() | 0;
