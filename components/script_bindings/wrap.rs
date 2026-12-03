@@ -14,6 +14,10 @@ use js::jsapi::{JSAutoRealm, JSClass, JSObject};
 use js::jsval::{PrivateValue, UndefinedValue};
 #[cfg(feature = "js-quickjs")]
 use js::quickjs::JS_NewDomStub;
+
+#[cfg(feature = "js-quickjs")]
+static LAZY_DOM_BINDING: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var_os("SERVO_EAGER_DOM_BINDING").is_none());
 use js::rust::wrappers2::{
     JS_InitializePropertiesFromCompatibleNativeObject, JS_NewObjectWithGivenProto, JS_WrapObject,
     NewProxyObject,
@@ -133,7 +137,7 @@ unsafe fn wrap_object(
             // first time the object is handed to JS (see `Reflector::materialize_if_needed`): an
             // object that is never exposed does not create its interface's prototype.
             #[cfg(feature = "js-quickjs")]
-            if given_proto.is_none() && !EagerDomAllocation::active(cx) {
+            if given_proto.is_none() && *LAZY_DOM_BINDING && !EagerDomAllocation::active(cx) {
                 rval.set(JS_NewDomStub(cx, class, raw as *mut c_void));
                 assert!(!rval.is_null());
                 return;
