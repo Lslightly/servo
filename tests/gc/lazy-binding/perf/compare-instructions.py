@@ -8,17 +8,17 @@ import csv
 import hashlib
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode
 
-from compare import paired_statistics, read_samples
+from compare import affinity_command, benchmark_cases, paired_statistics, read_samples
 from materialize_stats_probe import require_stats_disabled
 
 
@@ -55,7 +55,7 @@ def analyzer_cpu_seconds():
     return dict(line.split() for line in processes.stdout.splitlines())
 
 
-def measure_case(case, url, logs, binaries, environments, perf, events, index, runs, timeout):
+def measure_case(case, url, logs, binaries, environments, perf, events, index, runs, timeout, affinity):
     logs.mkdir()
     labels = list(binaries)
     samples = {label: [] for label in labels}
@@ -71,6 +71,7 @@ def measure_case(case, url, logs, binaries, environments, perf, events, index, r
                         perf, "stat", "-x", ",", "--no-big-num", "-e", ",".join(events),
                         "-o", str(stat), "--", *command,
                     ]
+                command = [*affinity, *command]
                 record = {
                     "pair": run, "build": label, "command": command,
                     "started": datetime.now().astimezone().isoformat(timespec="milliseconds"),
@@ -110,28 +111,26 @@ def write_summary(path, rows, labels, unit):
         writer.writerow([
             "case", f"{labels[0]}_median_{unit}", f"{labels[1]}_median_{unit}",
             f"median_paired_extra_{unit}", "median_paired_delta_pct",
-            "ci95_lower_pct", "ci95_upper_pct", "sign_test_p",
+            "paired_mean_ci95_lower_pct", "paired_mean_ci95_upper_pct", "paired_t_test_p",
         ])
         writer.writerows(rows)
 
 
-def main():
-    directory = Path(__file__).resolve().parent
-    root = directory.parents[3]
-    page = directory / "dom-microbenchmark.html"
-    cases = re.findall(r'^\s*(?:measure|once)\("([^"]+)"', page.read_text(), re.MULTILINE)
-    if not cases or len(cases) != len(set(cases)) or any(
-        "/" in case or case in {".", ".."} for case in cases
-    ):
-        raise SystemExit(f"{page}: expected unique case names suitable for log directories")
+@dataclass(frozen=True)
+class RunConfig:
+    args: argparse.Namespace
+    metrics: tuple[str, ...]
+    events: tuple[str, ...]
+    perf: str | None
+    binaries: dict[str, Path]
+    affinity: list[str]
+    cases: list[str]
 
+
+def parse_args(root, cases):
     parser = argparse.ArgumentParser(description="Compare eager Servo builds by elapsed time or perf instructions:u.")
-    parser.add_argument("--false-binary", type=Path, default=root / "target/dom-stub-ab/false")
-    parser.add_argument("--real-binary", type=Path, default=root / "target/dom-stub-ab/real")
-    parser.add_argument(
-        "--legacy-baseline", type=Path,
-        help="compare this baseline to the eager false build instead of comparing false to real",
-    )
+    parser.add_argument("--baseline-binary", type=Path, default=root / "target/dom-stub-ab/false")
+    parser.add_argument("--binary", type=Path, default=root / "target/dom-stub-ab/real")
     parser.add_argument(
         "--metric", choices=("instructions", "time", "both"), default="instructions",
         help="collect both metrics in separate processes when using both",
@@ -145,6 +144,8 @@ def main():
         "--case", choices=cases, action="append",
         help="run this case, repeat to select more than one (default: all cases)",
     )
+    parser.add_argument("--cpus", help="taskset CPU list (default: current affinity when supported)")
+    parser.add_argument("--output-dir", type=Path, help="new directory for this comparison")
     parser.add_argument("--timeout", type=int, default=120, help="seconds per process")
     args = parser.parse_args()
     if args.runs < 1 or args.timeout < 1:
@@ -157,9 +158,7 @@ def main():
     perf = shutil.which("perf") if "instructions" in metrics else None
     if "instructions" in metrics and perf is None:
         parser.error("perf is required")
-    binaries = {"false": args.false_binary.resolve(), "real": args.real_binary.resolve()}
-    if args.legacy_baseline is not None:
-        binaries = {"baseline": args.legacy_baseline.resolve(), "false": binaries["false"]}
+    binaries = {"baseline": args.baseline_binary.resolve(), "candidate": args.binary.resolve()}
     for binary in binaries.values():
         if not binary.is_file() or not os.access(binary, os.X_OK):
             parser.error(f"binary is not executable: {binary}")
@@ -170,70 +169,82 @@ def main():
     selected = args.case if args.case is not None else cases
     if len(set(selected)) != len(selected):
         parser.error("pass each --case only once")
-    environments = {
-        label: dict(os.environ, SERVO_EAGER_DOM_BINDING="1", LC_ALL="C") for label in binaries
-    }
-    if "baseline" in environments:
-        environments["baseline"].pop("SERVO_EAGER_DOM_BINDING")
-    log_root = root / "local-debug/logs/local-tests"
-    log_root.mkdir(parents=True, exist_ok=True)
+    affinity = affinity_command(parser, args.cpus, required=False)
+    return RunConfig(args, metrics, events, perf, binaries, affinity, selected)
+
+
+def prepare_run(root, page, config, environments):
+    args = config.args
     started = datetime.now().astimezone()
-    logs = log_root / f"{started:%Y%m%d-%H%M%S}"
+    logs = (
+        args.output_dir.resolve() if args.output_dir else
+        root / "local-debug/logs/eager-check-ablation" / f"{started:%Y%m%d-%H%M%S}-instructions"
+    )
     try:
-        logs.mkdir()
+        logs.mkdir(parents=True)
     except FileExistsError as error:
         raise SystemExit(f"{logs}: batch directory already exists") from error
     print(f"Results: {logs}", flush=True)
     command = shlex.join([sys.executable, *sys.orig_argv[1:]])
-    if os.environ.get("TZ"):
-        command = "TZ=" + shlex.quote(os.environ["TZ"]) + " " + command
+    for name in ("TZ", "BENCH_BASELINE_KIND"):
+        if name in os.environ:
+            command = f"{name}={shlex.quote(os.environ[name])} {command}"
     (logs / "command.sh").write_text(
         "#!/bin/sh\ncd " + shlex.quote(str(Path.cwd())) + " || exit 1\n" + command + "\n",
         encoding="utf-8",
     )
     metadata = {
         "started": started.isoformat(timespec="seconds"),
+        "baseline_kind": os.environ.get("BENCH_BASELINE_KIND"),
         "environment": {
-            label: {name: env.get(name) for name in ("SERVO_EAGER_DOM_BINDING", "LC_ALL")}
+            label: {name: env.get(name) for name in ("LC_ALL",)}
             for label, env in environments.items()
         },
-        "metrics": metrics,
+        "metrics": config.metrics,
+        "affinity_command": config.affinity,
         "page": str(page),
-        "events": events if perf else (),
+        "events": config.events if config.perf else (),
         "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "page_sha256": hashlib.sha256(page.read_bytes()).hexdigest(),
         "binary_sha256": {
             label: hashlib.sha256(binary.read_bytes()).hexdigest()
-            for label, binary in binaries.items()
+            for label, binary in config.binaries.items()
         },
-        "perf": perf,
-        "binaries": {label: str(binary) for label, binary in binaries.items()},
-        "cases": selected,
+        "perf": config.perf,
+        "binaries": {label: str(binary) for label, binary in config.binaries.items()},
+        "cases": config.cases,
         "runs": args.runs,
         "timeout": args.timeout,
         "order": "Alternating within each case and across case starts",
     }
     (logs / "meta.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    for label, binary in binaries.items():
+    for label, binary in config.binaries.items():
         require_stats_disabled(
             {label: binary}, root / "resources/wpt-prefs.json", logs,
             timeout=args.timeout, env=environments[label],
         )
 
+    return logs
+
+
+def run_benchmarks(page, logs, config, environments):
+    args = config.args
+    metrics = config.metrics
+    labels = list(config.binaries)
     rows = {metric: [] for metric in metrics}
     cpu_rows = []
-    for index, case in enumerate(selected, 1):
-        print(f"{index}/{len(selected)} {case}", flush=True)
+    for index, case in enumerate(config.cases, 1):
+        print(f"{index}/{len(config.cases)} {case}", flush=True)
         case_logs = logs / case
         if len(metrics) > 1:
             case_logs.mkdir()
         url = page.as_uri() + "?" + urlencode({"case": case, "exact": "1"})
         for metric in metrics:
             metric_logs = case_logs / metric if len(metrics) > 1 else case_logs
-            perf_events = events if metric == "instructions" else ()
+            perf_events = config.events if metric == "instructions" else ()
             baseline, candidate = measure_case(
-                case, url, metric_logs, binaries, environments, perf,
-                perf_events, index, args.runs, args.timeout,
+                case, url, metric_logs, config.binaries, environments, config.perf,
+                perf_events, index, args.runs, args.timeout, config.affinity,
             )
             key, scale, unit = (
                 ("page_ms", 1000, "ms") if metric == "time"
@@ -250,16 +261,32 @@ def main():
                     ))
                     for event in ("page_ms", *perf_events)
                 )
-                with (logs / "summary-cpu.csv").open("w", encoding="utf-8", newline="") as output:
-                    writer = csv.writer(output)
-                    writer.writerow([
-                        "case", "metric", f"{labels[0]}_median", f"{labels[1]}_median",
-                        "median_paired_extra", "median_paired_delta_pct",
-                        "ci95_lower_pct", "ci95_upper_pct", "sign_test_p",
-                    ])
-                    writer.writerows(cpu_rows)
+                write_cpu_summary(logs / "summary-cpu.csv", cpu_rows, labels)
             print(f"  {result[2]:+,.3f} {unit}, {result[3]}% (paired median)", flush=True)
     print(f"Summaries: {logs}", flush=True)
+
+
+def write_cpu_summary(path, rows, labels):
+    with path.open("w", encoding="utf-8", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow([
+            "case", "metric", f"{labels[0]}_median", f"{labels[1]}_median",
+            "median_paired_extra", "median_paired_delta_pct",
+            "paired_mean_ci95_lower_pct", "paired_mean_ci95_upper_pct", "paired_t_test_p",
+        ])
+        writer.writerows(rows)
+
+
+def main():
+    directory = Path(__file__).resolve().parent
+    root = directory.parents[3]
+    page = directory / "dom-microbenchmark.html"
+    config = parse_args(root, benchmark_cases(page))
+    environment = dict(os.environ, LC_ALL="C")
+    environment.pop("CHECK_COUNT_CSV", None)
+    environments = dict.fromkeys(config.binaries, environment)
+    logs = prepare_run(root, page, config, environments)
+    run_benchmarks(page, logs, config, environments)
 
 
 if __name__ == "__main__":
