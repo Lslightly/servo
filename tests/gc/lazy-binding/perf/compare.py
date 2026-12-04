@@ -6,41 +6,87 @@
 import argparse
 import csv
 import json
+import os
 import re
+import shutil
 import subprocess
 from datetime import datetime
-from math import comb
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 from tempfile import mkdtemp
 from urllib.parse import urlencode
 
 from materialize_stats_probe import require_stats_disabled
 
+try:
+    from scipy.stats import ttest_rel
+except ModuleNotFoundError as error:
+    if error.name != "scipy":
+        raise
+    raise SystemExit('Install SciPy >= 1.10 in the Python environment running this script.') from error
+
+
+def benchmark_cases(page):
+    cases = re.findall(r'^\s*(?:measure|once)\("([^"]+)"', page.read_text(), re.MULTILINE)
+    if not cases or len(cases) != len(set(cases)) or any(
+        "/" in case or case in {".", ".."} for case in cases
+    ):
+        raise SystemExit(f"{page}: expected unique case names suitable for log directories")
+    return cases
+
+
+def affinity_command(parser, cpus, *, required):
+    taskset = shutil.which("taskset")
+    if cpus is None and taskset and hasattr(os, "sched_getaffinity"):
+        cpus = ",".join(map(str, sorted(os.sched_getaffinity(0))))
+    if not taskset or not cpus:
+        if required or cpus:
+            parser.error("CPU affinity requires taskset and an available CPU list")
+        return []
+    command = [taskset, "-c", cpus]
+    probe = subprocess.run([*command, "true"], capture_output=True, text=True)
+    if probe.returncode:
+        parser.error(probe.stderr.strip())
+    return command
+
+
+def read_check_count(path):
+    try:
+        with path.open(newline="") as output:
+            *sites, total = csv.DictReader(output)
+        count = int(total["count"])
+        if total["file"] != "total" or count != sum(int(site["count"]) for site in sites):
+            raise ValueError("total does not match call-site counts")
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise SystemExit(f"{path}: invalid stub check count CSV: {error}") from error
+    return count
+
 
 def paired_statistics(baseline, candidate):
-    if 0 in baseline:
-        return ("n/a", "n/a", "n/a", "n/a")
+    pairs = list(zip(baseline, candidate, strict=True))
+    relative_median = "n/a"
+    if pairs and all(before != 0 for before, _ in pairs):
+        relative_median = f"{median(100 * (after - before) / before for before, after in pairs):+.2f}"
+    if len(pairs) < 2:
+        return relative_median, "n/a", "n/a", "n/a"
 
-    changes = sorted(100 * (after - before) / before for before, after in zip(baseline, candidate))
-    count = len(changes)
+    differences = [after - before for before, after in pairs]
+    if all(difference == differences[0] for difference in differences):
+        # A constant difference has zero standard error.
+        ci_lower = ci_upper = differences[0]
+        p_value = 0.0 if differences[0] else None
+    else:
+        test = ttest_rel(candidate, baseline)
+        ci_lower, ci_upper = test.confidence_interval(confidence_level=0.95)
+        p_value = test.pvalue
+
+    # Express the interval for the mean paired difference relative to the baseline mean.
+    baseline_mean = mean(baseline)
     lower = upper = "n/a"
-    tail = 0
-    # Invert the two-sided sign test to get an order-statistic interval
-    # with at least 95% coverage when enough pairs are available.
-    for index in range(count // 2):
-        tail += comb(count, index)
-        if 40 * tail > 1 << count:
-            break
-        lower = f"{changes[index]:+.2f}"
-        upper = f"{changes[-index - 1]:+.2f}"
-
-    # The exact two-sided sign test excludes pairs with identical times.
-    faster = sum(after < before for before, after in zip(baseline, candidate))
-    slower = sum(after > before for before, after in zip(baseline, candidate))
-    tail = sum(comb(faster + slower, index) for index in range(min(faster, slower) + 1))
-    p_value = min(1.0, 2 * tail / (1 << (faster + slower)))
-    return (f"{median(changes):+.2f}", lower, upper, f"{p_value:.6g}")
+    if baseline_mean:
+        lower = f"{100 * ci_lower / baseline_mean:+.2f}"
+        upper = f"{100 * ci_upper / baseline_mean:+.2f}"
+    return relative_median, lower, upper, "n/a" if p_value is None else f"{p_value:.6g}"
 
 
 def repository_version(path, *excluded):
@@ -51,13 +97,10 @@ def repository_version(path, *excluded):
         "status", "--porcelain", "--untracked-files=all", "--", ".",
         ":(exclude)local-debug", ":(exclude,glob)**/*.log", *excluded,
     )
-    if dirty:
-        raise SystemExit(
-            f"{path}: commit code and configuration changes before benchmarking:\n{dirty}"
-        )
     return {
         "branch": git("branch", "--show-current") or None,
         "commit": git("rev-parse", "HEAD"),
+        "dirty": dirty.splitlines(),
     }
 
 
@@ -75,9 +118,10 @@ def read_samples(log, expected_cases=None):
     return samples
 
 
-def write_report(logs):
+def write_report(logs, run_count=None):
     metadata = logs / "meta.json"
-    run_count = json.loads(metadata.read_text()).get("runs") if metadata.is_file() else None
+    if run_count is None and metadata.is_file():
+        run_count = json.loads(metadata.read_text()).get("runs")
     run_ids = {}
     for label in ("baseline", "candidate"):
         run_ids[label] = {
@@ -105,9 +149,9 @@ def write_report(logs):
             "cand_median_ms",
             "delta_of_medians (%)",
             "median_of_pair_delta (%)",
-            "ci95_lower (%)",
-            "ci95_upper (%)",
-            "sign_test_p",
+            "paired_mean_ci95_lower (%)",
+            "paired_mean_ci95_upper (%)",
+            "paired_t_test_p",
         )
     ]
     for name in expected:
@@ -129,11 +173,10 @@ def write_report(logs):
         csv.writer(report).writerows(rows)
     for row in rows:
         print("\t".join(row))
+    return rows
 
 
-def main():
-    directory = Path(__file__).resolve().parent
-    root = directory.parents[3]
+def parse_args(root, cases):
     parser = argparse.ArgumentParser(description="Compare lazy-binding benchmark times.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--report-only", type=Path, metavar="RUN_DIR", help="regenerate CSV from saved logs")
@@ -148,21 +191,35 @@ def main():
         default=root / "target/release/servoshell",
         help="candidate QuickJS build with materialize_stats disabled",
     )
-    parser.add_argument("--runs", type=int, default=5, help="process runs per build")
-    parser.add_argument("--case", help="exact benchmark name (default: run the full page)")
+    mode.add_argument("--count-binary", type=Path, help="collect CHECK_COUNT_CSV from one build")
+    parser.add_argument("--cpus", help="taskset CPU list (default: current affinity)")
+    parser.add_argument("--output-dir", type=Path, help="new directory for this comparison")
+    parser.add_argument("--runs", type=int, default=15, help="process runs per build")
+    parser.add_argument("--case", choices=cases, action="append", help="exact case, repeat to select several")
     parser.add_argument("--timeout", type=int, default=120, help="seconds per process")
     args = parser.parse_args()
     if args.report_only is not None:
-        write_report(args.report_only.resolve())
-        return
+        return args, {}, []
     if args.runs < 1 or args.timeout < 1:
         parser.error("--runs and --timeout must be positive")
 
-    binaries = {"baseline": args.baseline_binary.resolve(), "candidate": args.binary.resolve()}
+    affinity = affinity_command(parser, args.cpus, required=True)
+    selected = args.case or cases
+    if len(set(selected)) != len(selected):
+        parser.error("pass each --case only once")
+    binaries = (
+        {"count": args.count_binary.resolve()} if args.count_binary else
+        {"baseline": args.baseline_binary.resolve(), "candidate": args.binary.resolve()}
+    )
     for binary in binaries.values():
         if not binary.is_file():
             parser.error(f"binary not found: {binary}")
 
+    args.case = selected
+    return args, binaries, affinity
+
+
+def checkout_versions(root):
     servo_version = repository_version(
         root,
         ":(top,exclude)servo-quickjs",
@@ -172,58 +229,123 @@ def main():
         ":(top,exclude,literal)tests/local",
         ":(top,exclude,literal)tests/gc/lazy-binding/perf/README.md",
         ":(top,exclude,literal)tests/gc/lazy-binding/perf/compare.py",
+        ":(top,exclude,literal)tests/gc/lazy-binding/perf/compare-instructions.py",
+        ":(top,exclude,literal)tests/gc/lazy-binding/perf/baseline-vs-real-time.sh",
+        ":(top,exclude,literal)tests/gc/lazy-binding/perf/baseline-vs-real-instructions.sh",
+        ":(top,exclude,literal)tests/gc/lazy-binding/perf/baseline-vs-false-time.sh",
+        ":(top,exclude,literal)tests/gc/lazy-binding/perf/baseline-vs-false-instructions.sh",
+        ":(top,exclude,literal)tests/gc/lazy-binding/perf/false-vs-real-time.sh",
+        ":(top,exclude,literal)tests/gc/lazy-binding/perf/false-vs-real-instructions.sh",
     )
     quickjs = root / "servo-quickjs"
     quickjs_version = repository_version(quickjs) if (quickjs / ".git").exists() else None
+    return servo_version, quickjs_version
+
+
+def prepare_run(root, args, binaries, affinity, environment):
+    servo_version, quickjs_version = checkout_versions(root)
     started = datetime.now().astimezone()
-    log_root = root / "local-debug/logs/local-tests"
-    log_root.mkdir(parents=True, exist_ok=True)
-    logs = Path(mkdtemp(prefix=f"{started:%Y%m%d-%H%M%S}-lazy-binding-perf-", dir=log_root))
+    if args.output_dir:
+        logs = args.output_dir.resolve()
+        logs.mkdir(parents=True)
+    else:
+        log_root = root / "local-debug/logs/eager-check-ablation"
+        log_root.mkdir(parents=True, exist_ok=True)
+        logs = Path(mkdtemp(prefix=f"{started:%Y%m%d-%H%M%S}-time-", dir=log_root))
     print(f"Results: {logs}", flush=True)
-    page = (directory / "dom-microbenchmark.html").as_uri()
-    if args.case is not None:
-        page += "?" + urlencode({"case": args.case})
-    commands = {label: [str(binary), "-z", "--exit", page] for label, binary in binaries.items()}
     prefs = root / "resources/wpt-prefs.json"
-    require_stats_disabled(binaries, prefs, logs, timeout=args.timeout)
+    require_stats_disabled(binaries, prefs, logs, timeout=args.timeout, env=environment)
     metadata = {
         "servo": servo_version,
         "servo-quickjs": quickjs_version,
+        "baseline_kind": os.environ.get("BENCH_BASELINE_KIND"),
         "run_time_local": started.isoformat(timespec="seconds"),
         "run_time_source": "benchmark runner clock",
         "version_notes": "Git revisions describe the current checkouts. Both binaries passed the feature probe.",
         "binaries": {label: str(binary) for label, binary in binaries.items()},
-        "commands": commands,
+        "affinity_command": affinity,
         "runs": args.runs,
-        "case": args.case,
+        "cases": args.case,
     }
     (logs / "meta.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    expected = [args.case] if args.case is not None else None
-    if args.case in ("el.id", "document.body", "el.parentNode", "document.getElementById"):
-        expected.insert(0, args.case + " (with first access)")
-    for run in range(1, args.runs + 1):
-        order = list(binaries) if run % 2 else list(reversed(binaries))
+    return logs
+
+
+def run_case(case, index, page, case_logs, binaries, affinity, environment, runs, timeout):
+    case_logs.mkdir()
+    url = page.as_uri() + "?" + urlencode({"case": case, "exact": "1"})
+    collect_counts = "count" in binaries
+    counts = []
+    for run in range(1, runs + 1):
+        order = binaries if (index + run) % 2 == 0 else reversed(binaries)
         for label in order:
-            print(f"{label} {run}/{args.runs}", flush=True)
-            log = logs / f"{label}-{run}.log"
+            log = case_logs / f"{label}-{run}.log"
+            command = [*affinity, str(binaries[label]), "-z", "--exit", url]
+            env = environment
+            if collect_counts:
+                count_csv = log.with_suffix(".csv")
+                env = dict(environment, CHECK_COUNT_CSV=str(count_csv))
             with log.open("w") as output:
                 try:
                     subprocess.run(
-                        commands[label],
-                        stdout=output,
-                        stderr=subprocess.STDOUT,
-                        timeout=args.timeout,
-                        check=True,
+                        command, env=env, stdout=output, stderr=subprocess.STDOUT,
+                        timeout=timeout, check=True,
                     )
                 except (OSError, subprocess.SubprocessError) as error:
-                    raise SystemExit(f"{log}: {error}")
-            cases = list(read_samples(log, expected))
-            if expected is None:
-                if len(cases) != 18:
-                    raise SystemExit(f"{log}: expected 18 benchmark cases")
-                expected = cases
+                    raise SystemExit(f"{log}: {error}") from error
+            read_samples(log, [case])
+            if collect_counts:
+                counts.append(read_check_count(count_csv))
+    return counts
 
-    write_report(logs)
+
+def run_benchmarks(root, page, args, binaries, affinity):
+    environment = dict(os.environ)
+    environment.pop("CHECK_COUNT_CSV", None)
+    logs = prepare_run(root, args, binaries, affinity, environment)
+    count_rows = []
+    for index, case in enumerate(args.case, 1):
+        print(f"{index}/{len(args.case)} {case}", flush=True)
+        counts = run_case(
+            case, index, page, logs / case, binaries, affinity,
+            environment, args.runs, args.timeout,
+        )
+        if args.count_binary:
+            count_rows.append((case, len(counts), median(counts)))
+
+    if args.count_binary:
+        with (logs / "stub-check-counts.csv").open("w", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(("case", "runs", "median_total"))
+            writer.writerows(count_rows)
+    else:
+        write_comparison(logs, args.case, args.runs)
+
+
+def write_comparison(logs, cases, runs):
+    header = None
+    rows = []
+    for case in cases:
+        header, *case_rows = write_report(logs / case, runs)
+        rows.extend(case_rows)
+    with (logs / "comparison.csv").open("w", newline="") as report:
+        csv.writer(report).writerows([header, *rows])
+
+
+def main():
+    directory = Path(__file__).resolve().parent
+    root = directory.parents[3]
+    page = directory / "dom-microbenchmark.html"
+    args, binaries, affinity = parse_args(root, benchmark_cases(page))
+    if args.report_only is not None:
+        report_dir = args.report_only.resolve()
+        if (report_dir / "baseline-1.log").exists():
+            write_report(report_dir)
+        else:
+            metadata = json.loads((report_dir / "meta.json").read_text())
+            write_comparison(report_dir, metadata["cases"], metadata["runs"])
+    else:
+        run_benchmarks(root, page, args, binaries, affinity)
 
 
 if __name__ == "__main__":
