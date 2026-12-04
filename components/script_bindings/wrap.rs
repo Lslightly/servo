@@ -12,12 +12,8 @@ use js::gc::{HandleObject, MutableHandleObject};
 use js::glue::SetProxyReservedSlot;
 use js::jsapi::{JSAutoRealm, JSClass, JSObject};
 use js::jsval::{PrivateValue, UndefinedValue};
-#[cfg(feature = "js-quickjs")]
+#[cfg(all(feature = "js-quickjs", feature = "alloc_stub"))]
 use js::quickjs::JS_NewDomStub;
-
-#[cfg(feature = "js-quickjs")]
-static LAZY_DOM_BINDING: std::sync::LazyLock<bool> =
-    std::sync::LazyLock::new(|| std::env::var_os("SERVO_EAGER_DOM_BINDING").is_none());
 use js::rust::wrappers2::{
     JS_InitializePropertiesFromCompatibleNativeObject, JS_NewObjectWithGivenProto, JS_WrapObject,
     NewProxyObject,
@@ -126,8 +122,7 @@ unsafe fn wrap_object(
         assert!(((*get_object_class(scope.get())).flags & JSCLASS_IS_GLOBAL) != 0);
         let _ac = JSAutoRealm::new(cx.raw_cx(), scope.get());
 
-        // Not a proxy object: either a lazily created `JSDomStub` (the common case in QuickJS),
-        // or a real object created eagerly.
+        // Not a proxy object: either a lazily created `JSDomStub` or a real object created eagerly.
         if !config.is_proxy {
             let class = config.class.unwrap();
 
@@ -136,8 +131,8 @@ unsafe fn wrap_object(
             // canonical prototype, and this interface's unforgeable holder with it, is created the
             // first time the object is handed to JS (see `Reflector::materialize_if_needed`): an
             // object that is never exposed does not create its interface's prototype.
-            #[cfg(feature = "js-quickjs")]
-            if given_proto.is_none() && *LAZY_DOM_BINDING && !EagerDomAllocation::active(cx) {
+            #[cfg(all(feature = "js-quickjs", feature = "alloc_stub"))]
+            if given_proto.is_none() && !EagerDomAllocation::active(cx) {
                 rval.set(JS_NewDomStub(cx, class, raw as *mut c_void));
                 assert!(!rval.is_null());
                 return;
