@@ -18,7 +18,7 @@ from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode
 
-from compare import affinity_command, benchmark_cases, paired_statistics, read_samples
+from compare import affinity_command, paired_statistics, read_samples, select_benchmark_cases
 from materialize_stats_probe import require_stats_disabled
 
 
@@ -127,7 +127,7 @@ class RunConfig:
     cases: list[str]
 
 
-def parse_args(root, cases):
+def parse_args(root, default_page):
     parser = argparse.ArgumentParser(description="Compare eager Servo builds by elapsed time or perf instructions:u.")
     parser.add_argument("--baseline-binary", type=Path, default=root / "target/dom-stub-ab/false")
     parser.add_argument("--binary", type=Path, default=root / "target/dom-stub-ab/real")
@@ -140,8 +140,9 @@ def parse_args(root, cases):
         help="also collect task-clock, user cycles, and context switches with perf",
     )
     parser.add_argument("--runs", type=int, default=15, help="paired runs per case (default: 15)")
+    parser.add_argument("--page", type=Path, default=default_page, help="benchmark HTML page")
     parser.add_argument(
-        "--case", choices=cases, action="append",
+        "--case", action="append",
         help="run this case, repeat to select more than one (default: all cases)",
     )
     parser.add_argument("--cpus", help="taskset CPU list (default: current affinity when supported)")
@@ -166,9 +167,8 @@ def parse_args(root, cases):
     if binaries[labels[0]].samefile(binaries[labels[1]]):
         parser.error("pass two different binaries")
 
-    selected = args.case if args.case is not None else cases
-    if len(set(selected)) != len(selected):
-        parser.error("pass each --case only once")
+    args.page = args.page.resolve()
+    selected = select_benchmark_cases(parser, args.page, args.case)
     affinity = affinity_command(parser, args.cpus, required=False)
     return RunConfig(args, metrics, events, perf, binaries, affinity, selected)
 
@@ -280,8 +280,8 @@ def write_cpu_summary(path, rows, labels):
 def main():
     directory = Path(__file__).resolve().parent
     root = directory.parents[3]
-    page = directory / "dom-microbenchmark.html"
-    config = parse_args(root, benchmark_cases(page))
+    config = parse_args(root, directory / "dom-microbenchmark.html")
+    page = config.args.page
     environment = dict(os.environ, LC_ALL="C")
     environment.pop("CHECK_COUNT_CSV", None)
     environments = dict.fromkeys(config.binaries, environment)

@@ -5,6 +5,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -33,6 +34,20 @@ def benchmark_cases(page):
     ):
         raise SystemExit(f"{page}: expected unique case names suitable for log directories")
     return cases
+
+
+def select_benchmark_cases(parser, page, selected):
+    if not page.is_file():
+        parser.error(f"benchmark page not found: {page}")
+    cases = benchmark_cases(page)
+    if selected is None:
+        return cases
+    if len(set(selected)) != len(selected):
+        parser.error("pass each --case only once")
+    for case in selected:
+        if case not in cases:
+            parser.error(f"unknown case {case!r} for {page}; choices: {', '.join(cases)}")
+    return selected
 
 
 def affinity_command(parser, cpus, *, required):
@@ -176,7 +191,7 @@ def write_report(logs, run_count=None):
     return rows
 
 
-def parse_args(root, cases):
+def parse_args(root, default_page):
     parser = argparse.ArgumentParser(description="Compare lazy-binding benchmark times.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--report-only", type=Path, metavar="RUN_DIR", help="regenerate CSV from saved logs")
@@ -195,7 +210,8 @@ def parse_args(root, cases):
     parser.add_argument("--cpus", help="taskset CPU list (default: current affinity)")
     parser.add_argument("--output-dir", type=Path, help="new directory for this comparison")
     parser.add_argument("--runs", type=int, default=15, help="process runs per build")
-    parser.add_argument("--case", choices=cases, action="append", help="exact case, repeat to select several")
+    parser.add_argument("--page", type=Path, default=default_page, help="benchmark HTML page")
+    parser.add_argument("--case", action="append", help="exact case, repeat to select several")
     parser.add_argument("--timeout", type=int, default=120, help="seconds per process")
     args = parser.parse_args()
     if args.report_only is not None:
@@ -204,9 +220,8 @@ def parse_args(root, cases):
         parser.error("--runs and --timeout must be positive")
 
     affinity = affinity_command(parser, args.cpus, required=True)
-    selected = args.case or cases
-    if len(set(selected)) != len(selected):
-        parser.error("pass each --case only once")
+    args.page = args.page.resolve()
+    args.case = select_benchmark_cases(parser, args.page, args.case)
     binaries = (
         {"count": args.count_binary.resolve()} if args.count_binary else
         {"baseline": args.baseline_binary.resolve(), "candidate": args.binary.resolve()}
@@ -215,7 +230,6 @@ def parse_args(root, cases):
         if not binary.is_file():
             parser.error(f"binary not found: {binary}")
 
-    args.case = selected
     return args, binaries, affinity
 
 
@@ -264,6 +278,8 @@ def prepare_run(root, args, binaries, affinity, environment):
         "version_notes": "Git revisions describe the current checkouts. Both binaries passed the feature probe.",
         "binaries": {label: str(binary) for label, binary in binaries.items()},
         "affinity_command": affinity,
+        "page": str(args.page),
+        "page_sha256": hashlib.sha256(args.page.read_bytes()).hexdigest(),
         "runs": args.runs,
         "cases": args.case,
     }
@@ -336,7 +352,7 @@ def main():
     directory = Path(__file__).resolve().parent
     root = directory.parents[3]
     page = directory / "dom-microbenchmark.html"
-    args, binaries, affinity = parse_args(root, benchmark_cases(page))
+    args, binaries, affinity = parse_args(root, page)
     if args.report_only is not None:
         report_dir = args.report_only.resolve()
         if (report_dir / "baseline-1.log").exists():
@@ -345,7 +361,7 @@ def main():
             metadata = json.loads((report_dir / "meta.json").read_text())
             write_comparison(report_dir, metadata["cases"], metadata["runs"])
     else:
-        run_benchmarks(root, page, args, binaries, affinity)
+        run_benchmarks(root, args.page, args, binaries, affinity)
 
 
 if __name__ == "__main__":
