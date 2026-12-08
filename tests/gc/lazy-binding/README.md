@@ -21,6 +21,12 @@ allocation. To record stub-check calls, run the counting build with
 `CHECK_COUNT_CSV=/path/to/stub-checks.csv`. The shim writes call counts grouped
 by source location when the process exits.
 
+In count mode, `perf/compare.py` multiplies each mapped caller's count by its
+instruction cost from the reference disassembly. The case summary reports the
+median of those per-run sums and the largest number of unmapped calls in any
+run. The caller summary includes the weight used at each location. Use
+`compare.py --report-only RUN_DIR` to regenerate both summaries from saved counts.
+
 Use the lazy allocation build with materialization counters for the full suite.
 
 ```sh
