@@ -397,31 +397,35 @@ def prepare_run(root, args, binaries, affinity, environment):
     return logs
 
 
-def run_case(case, index, page, case_logs, binaries, affinity, environment, runs, timeout):
-    case_logs.mkdir()
-    url = page.as_uri() + "?" + urlencode({"case": case, "exact": "1"})
-    collect_counts = "count" in binaries
-    counts = []
+def run_sample(case, url, binary, log, affinity, environment, timeout):
+    command = [*affinity, str(binary), "-z", "--exit", url]
+    with log.open("w") as output:
+        try:
+            subprocess.run(
+                command, env=environment, stdout=output, stderr=subprocess.STDOUT,
+                timeout=timeout, check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise SystemExit(f"{log}: {error}") from error
+    read_samples(log, [case])
+
+
+def run_timing_case(case, index, url, case_logs, binaries, affinity, environment, runs, timeout):
     for run in range(1, runs + 1):
         order = binaries if (index + run) % 2 == 0 else reversed(binaries)
         for label in order:
             log = case_logs / f"{label}-{run}.log"
-            command = [*affinity, str(binaries[label]), "-z", "--exit", url]
-            env = environment
-            if collect_counts:
-                count_csv = log.with_suffix(".csv")
-                env = dict(environment, CHECK_COUNT_CSV=str(count_csv))
-            with log.open("w") as output:
-                try:
-                    subprocess.run(
-                        command, env=env, stdout=output, stderr=subprocess.STDOUT,
-                        timeout=timeout, check=True,
-                    )
-                except (OSError, subprocess.SubprocessError) as error:
-                    raise SystemExit(f"{log}: {error}") from error
-            read_samples(log, [case])
-            if collect_counts:
-                counts.append(read_check_count(count_csv))
+            run_sample(case, url, binaries[label], log, affinity, environment, timeout)
+
+
+def run_count_case(case, url, case_logs, binary, affinity, environment, runs, timeout):
+    counts = []
+    for run in range(1, runs + 1):
+        log = case_logs / f"count-{run}.log"
+        count_csv = log.with_suffix(".csv")
+        count_environment = dict(environment, CHECK_COUNT_CSV=str(count_csv))
+        run_sample(case, url, binary, log, affinity, count_environment, timeout)
+        counts.append(read_check_count(count_csv))
     return counts
 
 
@@ -429,17 +433,24 @@ def run_benchmarks(root, page, args, binaries, affinity):
     environment = dict(os.environ)
     environment.pop("CHECK_COUNT_CSV", None)
     logs = prepare_run(root, args, binaries, affinity, environment)
+    count_binary = binaries.get("count")
     counts_by_case = {}
     for index, case in enumerate(args.case, 1):
         print(f"{index}/{len(args.case)} {case}", flush=True)
-        counts = run_case(
-            case, index, page, logs / case, binaries, affinity,
-            environment, args.runs, args.timeout,
-        )
-        if args.count_binary:
-            counts_by_case[case] = counts
+        url = page.as_uri() + "?" + urlencode({"case": case, "exact": "1"})
+        case_logs = logs / case
+        case_logs.mkdir()
+        if count_binary is not None:
+            counts_by_case[case] = run_count_case(
+                case, url, case_logs, count_binary, affinity, environment, args.runs, args.timeout,
+            )
+        else:
+            run_timing_case(
+                case, index, url, case_logs, binaries, affinity,
+                environment, args.runs, args.timeout,
+            )
 
-    if args.count_binary:
+    if count_binary is not None:
         write_count_reports(logs, counts_by_case)
     else:
         write_comparison(logs, args.case, args.runs)
