@@ -132,8 +132,8 @@ def write_summary(path, rows, labels, unit):
         writer = csv.writer(output)
         writer.writerow([
             "case", f"{labels[0]}_median_{unit}", f"{labels[1]}_median_{unit}",
-            f"median_paired_extra_{unit}", "median_paired_delta_pct",
-            "paired_mean_ci95_lower_pct", "paired_mean_ci95_upper_pct", "paired_t_test_p",
+            f"median_paired_extra_{unit}", "median_paired_delta (%)",
+            "paired_mean_ci95_lower (%)", "paired_mean_ci95_upper (%)", "paired_t_test_p",
         ])
         writer.writerows(rows)
 
@@ -307,8 +307,8 @@ def write_cpu_summary(path, rows, labels):
         writer = csv.writer(output)
         writer.writerow([
             "case", "metric", f"{labels[0]}_median", f"{labels[1]}_median",
-            "median_paired_extra", "median_paired_delta_pct",
-            "paired_mean_ci95_lower_pct", "paired_mean_ci95_upper_pct", "paired_t_test_p",
+            "median_paired_extra", "median_paired_delta (%)",
+            "paired_mean_ci95_lower (%)", "paired_mean_ci95_upper (%)", "paired_t_test_p",
         ])
         writer.writerows(rows)
 
@@ -318,9 +318,9 @@ def write_cache_summary(path, rows, labels):
         writer = csv.writer(output)
         writer.writerow([
             "case", "valid_pairs",
-            f"{labels[0]}_median_cache_miss_rate_pct", f"{labels[1]}_median_cache_miss_rate_pct",
-            "median_paired_extra_pp", "median_paired_delta_pct",
-            "paired_mean_ci95_lower_pct", "paired_mean_ci95_upper_pct", "paired_t_test_p",
+            f"{labels[0]}_median_cache_miss_rate (%)", f"{labels[1]}_median_cache_miss_rate (%)",
+            "median_paired_extra_pp", "median_paired_delta (%)",
+            "paired_mean_ci95_lower (%)", "paired_mean_ci95_upper (%)", "paired_t_test_p",
         ])
         writer.writerows(rows)
 

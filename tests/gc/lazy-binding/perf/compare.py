@@ -284,7 +284,7 @@ def write_report(logs, run_count=None):
         candidate_samples = samples["candidate"][name]
         baseline = median(baseline_samples)
         candidate = median(candidate_samples)
-        change = f"{(candidate / baseline - 1) * 100:+.2f}%" if baseline else "n/a"
+        change = f"{(candidate / baseline - 1) * 100:+.2f}" if baseline else "n/a"
         rows.append(
             (
                 name,
