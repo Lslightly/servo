@@ -27,7 +27,7 @@ CPU_EVENTS = ("task-clock", "cycles:u", "context-switches")
 CACHE_REFERENCES = "cache-references:u"
 CACHE_MISSES = "cache-misses:u"
 CACHE_EVENTS = (CACHE_REFERENCES, CACHE_MISSES)
-CACHE_MISS_RATE = "cache_miss_rate_pct"
+CACHE_MISS_RATE = "cache_miss_rate (%)"
 
 
 def read_counters(path, events):
@@ -318,7 +318,7 @@ def write_cache_summary(path, rows, labels):
         writer = csv.writer(output)
         writer.writerow([
             "case", "valid_pairs",
-            f"{labels[0]}_median_cache_miss_rate (%)", f"{labels[1]}_median_cache_miss_rate (%)",
+            f"{labels[0]}_median_{CACHE_MISS_RATE}", f"{labels[1]}_median_{CACHE_MISS_RATE}",
             "median_paired_extra_pp", "median_paired_delta (%)",
             "paired_mean_ci95_lower (%)", "paired_mean_ci95_upper (%)", "paired_t_test_p",
         ])
