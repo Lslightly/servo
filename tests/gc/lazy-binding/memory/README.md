@@ -40,8 +40,8 @@ uses `target/release/servoshell` by default. Use `--binary PATH` to specify anot
 ./mach build --release --js-engine quickjs --features alloc_stub,js/lazy-binding
 ```
 
-On the current 64-bit build, the engine counts 40 bytes per `JSDomStub` and
-64 bytes per `JSObject`. These sizes exclude allocation headers and auxiliary storage.
+On the current 64-bit build, the engine counts 48 bytes per `JSDomStub` and
+64 bytes per `JSObject`. These sizes exclude allocation headers, Rust `ObjectData`, and reserved slot storage.
 
 ```sh
 bash tests/gc/lazy-binding/memory/run.sh -x --verbose
