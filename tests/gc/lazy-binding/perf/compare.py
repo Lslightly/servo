@@ -66,15 +66,33 @@ def affinity_command(parser, cpus, *, required):
 
 
 def read_check_count(path):
+    def outcome_counts(row):
+        count, true_count, false_count = (
+            int(row[field]) for field in ("count", "true_count", "false_count")
+        )
+        if min(true_count, false_count) < 0 or count != true_count + false_count:
+            raise ValueError("count does not match true and false counts")
+        return true_count, false_count
+
     try:
-        with path.open(newline="") as output:
+        with path.open(encoding="utf-8", newline="") as output:
             *sites, total = csv.DictReader(output)
-        count = int(total["count"])
-        if total["file"] != "total" or count != sum(int(site["count"]) for site in sites):
-            raise ValueError("total does not match call-site counts")
+        counts = {}
+        for row in sites:
+            site = row["file"], int(row["line"]), int(row["column"])
+            if site in counts:
+                raise ValueError(f"duplicate call site {site}")
+            counts[site] = outcome_counts(row)
+        totals = outcome_counts(total)
+        expected = (
+            sum(true_count for true_count, _ in counts.values()),
+            sum(false_count for _, false_count in counts.values()),
+        )
+        if total["file"] != "total" or totals != expected:
+            raise ValueError("totals do not match call-site counts")
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise SystemExit(f"{path}: invalid stub check count CSV: {error}") from error
-    return count
+    return totals, counts
 
 
 def paired_statistics(baseline, candidate):
@@ -320,6 +338,7 @@ def run_benchmarks(root, page, args, binaries, affinity):
     environment.pop("CHECK_COUNT_CSV", None)
     logs = prepare_run(root, args, binaries, affinity, environment)
     count_rows = []
+    site_rows = []
     for index, case in enumerate(args.case, 1):
         print(f"{index}/{len(args.case)} {case}", flush=True)
         counts = run_case(
@@ -327,13 +346,25 @@ def run_benchmarks(root, page, args, binaries, affinity):
             environment, args.runs, args.timeout,
         )
         if args.count_binary:
-            count_rows.append((case, len(counts), median(counts)))
+            totals, sites = zip(*counts)
+            count_rows.append((
+                case, len(counts), median(map(sum, totals)),
+                median(true_count for true_count, _ in totals),
+                median(false_count for _, false_count in totals),
+            ))
+            for site in sorted({site for run in sites for site in run}):
+                true_counts, false_counts = zip(*(run.get(site, (0, 0)) for run in sites))
+                site_rows.append((case, *site, median(true_counts), median(false_counts)))
 
     if args.count_binary:
         with (logs / "stub-check-counts.csv").open("w", newline="") as output:
             writer = csv.writer(output)
-            writer.writerow(("case", "runs", "median_total"))
+            writer.writerow(("case", "runs", "median_total", "median_true", "median_false"))
             writer.writerows(count_rows)
+        with (logs / "stub-check-counts-by-caller.csv").open("w", encoding="utf-8", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(("case", "file", "line", "column", "median_true", "median_false"))
+            writer.writerows(site_rows)
     else:
         write_comparison(logs, args.case, args.runs)
 
