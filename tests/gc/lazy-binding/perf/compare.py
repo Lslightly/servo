@@ -72,20 +72,16 @@ STUB_CHECK_INSTRUCTIONS = {
     "components/script_bindings/conversions.rs": {(261, 18): 4},
     "components/script_bindings/reflector.rs": {
         (265, 22): 4,  # materialize_if_needed
-        (279, 22): 4,
-        (272, 22): 4,
+        (272, 22): 4,  # previous release
     },
     "mozjs/src/engine/class.rs": {
-        (231, 8): 4,  # object_class
-        (260, 8): 4, (202, 8): 4,  # known_object_realm
-        (281, 8): 6,  # finalize
-        (445, 8): 6,  # gc_mark
+        (202, 8): 4,  # known_object_realm
     },
     "mozjs/src/engine/mod.rs": {
         (314, 8): 4,   # retain_object
         (345, 12): 4,  # release_object
-        (132, 18): 6, (138, 18): 6,  # pool push
-        (143, 18): 6, (150, 18): 6,  # pool pop
+        (138, 18): 6,  # pool push
+        (150, 18): 6,  # pool pop
     },
 }
 
