@@ -62,7 +62,13 @@ impl Text {
         let value = Text::new_inherited(text, document);
         #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
         let value = if proto.is_none() && script_bindings::lifeline::enabled() {
-            match script_bindings::lifeline::try_text(value, document, parent, site) {
+            match script_bindings::lifeline::try_text(
+                value,
+                document,
+                parent,
+                site,
+                script_bindings::lifeline::runtime(cx),
+            ) {
                 Ok(slot) => {
                     // SAFETY: the Text-only eager wrapper takes this initialized slot.
                     // The guard owns it until publication in the QuickJS reserved slot.

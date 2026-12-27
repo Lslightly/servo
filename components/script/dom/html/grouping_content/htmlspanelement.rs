@@ -34,11 +34,9 @@ impl HTMLSpanElement {
         document: &Document,
         proto: Option<HandleObject>,
     ) -> DomRoot<HTMLSpanElement> {
-        Node::reflect_node_with_proto(
-            cx,
-            Box::new(HTMLSpanElement::new_inherited(local_name, prefix, document)),
-            document,
-            proto,
-        )
+        let node = Box::new(HTMLSpanElement::new_inherited(local_name, prefix, document));
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::allocated(&*node, document, 0, 0, "S");
+        Node::reflect_node_with_proto(cx, node, document, proto)
     }
 }

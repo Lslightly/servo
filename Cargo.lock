@@ -5022,7 +5022,7 @@ dependencies = [
 [[package]]
 name = "mozjs"
 version = "0.26.14"
-source = "git+https://github.com/Lslightly/servo-quickjs.git?rev=9a90796e4481c7b01c70632aabf326424ead8580#9a90796e4481c7b01c70632aabf326424ead8580"
+source = "git+https://github.com/Lslightly/servo-quickjs.git?rev=d870579105b822a635f549bdd36e3aed434ca4c3#d870579105b822a635f549bdd36e3aed434ca4c3"
 dependencies = [
  "cc",
  "encoding_rs",
@@ -8929,7 +8929,7 @@ dependencies = [
 [[package]]
 name = "servo-quickjs"
 version = "0.1.0"
-source = "git+https://github.com/Lslightly/servo-quickjs.git?rev=9a90796e4481c7b01c70632aabf326424ead8580#9a90796e4481c7b01c70632aabf326424ead8580"
+source = "git+https://github.com/Lslightly/servo-quickjs.git?rev=d870579105b822a635f549bdd36e3aed434ca4c3#d870579105b822a635f549bdd36e3aed434ca4c3"
 dependencies = [
  "cc",
 ]

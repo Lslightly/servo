@@ -3444,7 +3444,7 @@ class CGWrapMethod(CGAbstractMethod):
         retval = f'DomRoot<{descriptor.concreteType}>'
         decorators = ['#[cfg_attr(crown, allow(crown::unrooted_must_root))]']
         if slot:
-            assert descriptor.name == "Text" and not descriptor.weakReferenceable
+            assert descriptor.name in ("Text", "HTMLDivElement") and not descriptor.weakReferenceable
             args[-1] = Argument(f"crate::lifeline::Slot<{descriptor.concreteType}>", "object")
             decorators.append('#[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]')
         CGAbstractMethod.__init__(self, descriptor, 'WrapSlot' if slot else 'Wrap', retval, args,
@@ -7934,7 +7934,7 @@ class CGDescriptor(CGThing):
                 cgThings.append(CGWrapGlobalMethod(descriptor, properties))
             else:
                 cgThings.append(CGWrapMethod(descriptor))
-                if descriptor.name == "Text":
+                if descriptor.name in ("Text", "HTMLDivElement"):
                     cgThings.append(CGWrapMethod(descriptor, slot=True))
             reexports.append('Wrap')
 

@@ -358,7 +358,7 @@ impl Node {
         }
 
         #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
-        script_bindings::lifeline::edge("A", new_child, self);
+        script_bindings::lifeline::insert(new_child, self, before);
         new_child.parent_node.set(Some(self));
         self.children_count.set(self.children_count.get() + 1);
 
@@ -3868,6 +3868,8 @@ impl NodeMethods<crate::DomTypeHolder> for Node {
 
     /// <https://dom.spec.whatwg.org/#dom-node-parentnode>
     fn GetParentNode(&self) -> Option<DomRoot<Node>> {
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::read(self);
         self.parent_node().get()
     }
 
@@ -3896,6 +3898,8 @@ impl NodeMethods<crate::DomTypeHolder> for Node {
 
     /// <https://dom.spec.whatwg.org/#dom-node-firstchild>
     fn GetFirstChild(&self) -> Option<DomRoot<Node>> {
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::read(self);
         self.first_child().get()
     }
 

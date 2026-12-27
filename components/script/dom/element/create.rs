@@ -381,7 +381,10 @@ pub(crate) fn create_native_html_element(
         local_name!("dfn") => make!(HTMLElement),
         local_name!("dialog") => make!(HTMLDialogElement),
         local_name!("dir") => make!(HTMLDirectoryElement),
-        local_name!("div") => make!(HTMLDivElement),
+        local_name!("div") => make!(
+            HTMLDivElement,
+            matches!(creator, ElementCreator::ParserCreated(_))
+        ),
         local_name!("dl") => make!(HTMLDListElement),
         local_name!("dt") => make!(HTMLElement),
         local_name!("em") => make!(HTMLElement),
