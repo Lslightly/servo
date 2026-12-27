@@ -152,6 +152,14 @@ impl Console {
     }
 
     fn send_to_embedder(global: &GlobalScope, level: ConsoleLogLevel, message: String) {
+        #[cfg(feature = "js-quickjs")]
+        if option_env!("SERVO_DOM_ALLOC_TRACE").is_some() && message.starts_with("LL_") {
+            eprintln!("DOMPHASE {message}");
+        }
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        if message.starts_with("LL_") {
+            script_bindings::lifeline::marker(&message);
+        }
         global.send_to_embedder(EmbedderMsg::ShowConsoleApiMessage(
             global.webview_id(),
             level,

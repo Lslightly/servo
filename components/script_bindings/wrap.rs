@@ -123,8 +123,38 @@ pub(crate) unsafe fn wrap<T: MutDomObject, D: DomTypes>(
             given_proto,
             dom_ptr as *const c_void,
             &config,
+            None,
             obj.handle_mut(),
         );
+        let root = raw.reflect_with(obj.get());
+        root.reflector().set_proto_id(config.prototype_id as u16);
+        root
+    }
+}
+
+#[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+pub(crate) unsafe fn wrap_slot<T: MutDomObject, D: DomTypes>(
+    cx: &mut JSContext,
+    scope: &D::GlobalScope,
+    given_proto: Option<Handle<*mut JSObject>>,
+    mut slot: crate::lifeline::Slot<T>,
+    config: WrapConfig,
+) -> DomRoot<T> {
+    assert!(!config.is_proxy && !config.has_legacy_unforgeable_members);
+    assert!(given_proto.is_none() && !cfg!(feature = "lazy-binding"));
+    unsafe {
+        let raw = Root::new(MaybeUnreflectedDom::from_slot(&slot));
+        rooted!(&in(cx) let mut obj = ptr::null_mut::<JSObject>());
+        wrap_object(
+            cx,
+            &scope.reflector().get_jsobject(),
+            given_proto,
+            raw.as_ptr().cast(),
+            &config,
+            Some(&mut slot.published),
+            obj.handle_mut(),
+        );
+        assert!(slot.published);
         let root = raw.reflect_with(obj.get());
         root.reflector().set_proto_id(config.prototype_id as u16);
         root
@@ -138,6 +168,7 @@ unsafe fn wrap_object(
     given_proto: Option<js::rust::Handle<*mut JSObject>>,
     raw: *const c_void,
     config: &WrapConfig,
+    published: Option<&mut bool>,
     mut rval: MutableHandleObject,
 ) {
     unsafe {
@@ -187,6 +218,9 @@ unsafe fn wrap_object(
             rval.set(JS_NewObjectWithGivenProto(cx, class, proto.handle()));
             assert!(!rval.is_null());
             JS_SetReservedSlot(rval.get(), DOM_OBJECT_SLOT, &PrivateValue(raw));
+            if let Some(published) = published {
+                *published = true;
+            }
 
             if config.has_legacy_unforgeable_members {
                 copy_legacy_unforgeable_members(cx, rval, canonical_proto.get());

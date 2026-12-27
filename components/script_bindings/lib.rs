@@ -35,6 +35,8 @@ pub mod interfaces;
 pub mod iterable;
 pub mod js;
 pub mod lazy_binding_stats;
+#[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+pub mod lifeline;
 pub mod like;
 mod lock;
 mod mem;

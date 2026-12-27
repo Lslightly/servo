@@ -130,6 +130,9 @@ impl CharacterData {
 impl CharacterDataMethods<crate::DomTypeHolder> for CharacterData {
     /// <https://dom.spec.whatwg.org/#dom-characterdata-data>
     fn Data(&self) -> DOMString {
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::read(self);
+
         DOMString::from(self.data.borrow().clone())
     }
 

@@ -280,6 +280,11 @@ impl<T> MaybeUnreflectedDom<T>
 where
     T: DomObject,
 {
+    #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn from_slot(slot: &crate::lifeline::Slot<T>) -> Self {
+        Self { ptr: slot.ptr }
+    }
+
     /// Create a new MaybeUnreflectedDom value from the given boxed DOM object.
     pub fn from_box(value: Box<T>) -> Self {
         Self {

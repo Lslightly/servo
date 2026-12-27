@@ -357,6 +357,8 @@ impl Node {
             },
         }
 
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::edge("A", new_child, self);
         new_child.parent_node.set(Some(self));
         self.children_count.set(self.children_count.get() + 1);
 
@@ -581,6 +583,8 @@ impl Node {
 
         child.prev_sibling.set(None);
         child.next_sibling.set(None);
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::edge("R", child, self);
         child.parent_node.set(None);
         self.children_count.set(self.children_count.get() - 1);
 
@@ -598,6 +602,8 @@ impl Node {
 
         child.prev_sibling.set(None);
         child.next_sibling.set(None);
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::edge("R", child, self);
         child.parent_node.set(None);
         self.children_count.set(self.children_count.get() - 1);
         Self::complete_move_subtree(cx, child)
@@ -1822,6 +1828,8 @@ impl Node {
     }
 
     pub(crate) fn set_owner_doc(&self, document: &Document) {
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::edge("O", self, document);
         self.owner_doc.set(Some(document));
     }
 
@@ -3065,7 +3073,14 @@ impl Node {
         if string.is_empty() {
             Node::replace_all(cx, None, parent);
         } else {
-            let text = Text::new(cx, string, &parent.owner_document());
+            let text = Text::with_hint(
+                cx,
+                string,
+                &parent.owner_document(),
+                None,
+                std::ptr::from_ref(parent) as usize,
+                2,
+            );
             Node::replace_all(cx, Some(text.upcast::<Node>()), parent);
         };
     }
@@ -3449,7 +3464,14 @@ impl Node {
         } else {
             // Step 2. If string is not the empty string, then set node to
             // a new Text node whose data is string and node document is parent’s node document.
-            Some(DomRoot::upcast(self.owner_doc().CreateTextNode(cx, value)))
+            Some(DomRoot::upcast(Text::with_hint(
+                cx,
+                value,
+                &self.owner_doc(),
+                None,
+                std::ptr::from_ref(self) as usize,
+                2,
+            )))
         };
 
         // Step 3. Replace all with node within parent.
@@ -3889,6 +3911,9 @@ impl NodeMethods<crate::DomTypeHolder> for Node {
 
     /// <https://dom.spec.whatwg.org/#dom-node-nextsibling>
     fn GetNextSibling(&self) -> Option<DomRoot<Node>> {
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::read(self);
+
         self.next_sibling().get()
     }
 

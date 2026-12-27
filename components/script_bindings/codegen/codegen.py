@@ -3433,17 +3433,23 @@ class CGWrapMethod(CGAbstractMethod):
     Class that generates the Foo_Binding::Wrap function for non-callback
     interfaces.
     """
-    def __init__(self, descriptor: Descriptor) -> None:
+    def __init__(self, descriptor: Descriptor, slot: bool = False) -> None:
         assert not descriptor.interface.isCallback()
         assert not descriptor.isGlobal()
+        self.slot = slot
         args = [Argument('&mut JSContext', 'cx'),
                 Argument('&D::GlobalScope', 'scope'),
                 Argument('Option<HandleObject>', 'given_proto'),
                 Argument(f"{'Rc' if descriptor.weakReferenceable else 'Box'}<{descriptor.concreteType}>", 'object')]
         retval = f'DomRoot<{descriptor.concreteType}>'
-        CGAbstractMethod.__init__(self, descriptor, 'Wrap', retval, args,
+        decorators = ['#[cfg_attr(crown, allow(crown::unrooted_must_root))]']
+        if slot:
+            assert descriptor.name == "Text" and not descriptor.weakReferenceable
+            args[-1] = Argument(f"crate::lifeline::Slot<{descriptor.concreteType}>", "object")
+            decorators.append('#[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]')
+        CGAbstractMethod.__init__(self, descriptor, 'WrapSlot' if slot else 'Wrap', retval, args,
                                   pub=True, unsafe=True,
-                                  extra_decorators=['#[cfg_attr(crown, allow(crown::unrooted_must_root))]'],
+                                  extra_decorators=decorators,
                                   templateArgs=['D: DomTypes'])
 
     def definition_body(self) -> CGThing:
@@ -3467,6 +3473,10 @@ class CGWrapMethod(CGAbstractMethod):
         else:
             c = "Some(&Class.get().base)"
 
+        call = f'crate::wrap::wrap::<_, D>(cx, scope, given_proto, Root::new(MaybeUnreflectedDom::from_{"rc" if self.descriptor.weakReferenceable else "box"}(object)), init)'
+        if self.slot:
+            call = 'crate::wrap::wrap_slot::<_, D>(cx, scope, given_proto, object, init)'
+
         return CGGeneric(f"""
                 let init = crate::wrap::WrapConfig {{
                     is_maybe_cross_origin_object: {cross_origin},
@@ -3478,7 +3488,7 @@ class CGWrapMethod(CGAbstractMethod):
                     has_legacy_unforgeable_members: {python_bool_to_rust(self.descriptor.hasLegacyUnforgeableMembers)},
                 }};
 
-                crate::wrap::wrap::<_, D>(cx, scope, given_proto, Root::new(MaybeUnreflectedDom::from_{"rc" if self.descriptor.weakReferenceable else "box"}(object)), init)
+                {call}
         """)
 
 
@@ -7924,6 +7934,8 @@ class CGDescriptor(CGThing):
                 cgThings.append(CGWrapGlobalMethod(descriptor, properties))
             else:
                 cgThings.append(CGWrapMethod(descriptor))
+                if descriptor.name == "Text":
+                    cgThings.append(CGWrapMethod(descriptor, slot=True))
             reexports.append('Wrap')
 
         haveUnscopables = False

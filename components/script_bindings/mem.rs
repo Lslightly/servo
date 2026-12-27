@@ -16,5 +16,10 @@ pub(crate) unsafe fn malloc_size_of_including_raw_self<T: MallocSizeOf>(
     ops: &mut MallocSizeOfOps,
     obj: *const c_void,
 ) -> usize {
+    #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+    if crate::lifeline::contains(obj) {
+        // The allocation starts at the page, not at this object.
+        return unsafe { size_of::<T>() + (*(obj as *const T)).size_of(ops) };
+    }
     unsafe { ops.malloc_size_of(obj) + (*(obj as *const T)).size_of(ops) }
 }

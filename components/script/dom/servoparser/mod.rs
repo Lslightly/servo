@@ -1819,7 +1819,14 @@ fn insert(
             if let Some(text) = text {
                 text.upcast::<CharacterData>().append_data(cx, &t);
             } else {
-                let text = Text::new(cx, String::from(t).into(), &parent.owner_doc());
+                let text = Text::with_hint(
+                    cx,
+                    String::from(t).into(),
+                    &parent.owner_doc(),
+                    None,
+                    std::ptr::from_ref(parent) as usize,
+                    1,
+                );
                 parent
                     .InsertBefore(cx, text.upcast(), reference_child)
                     .unwrap();

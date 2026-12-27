@@ -35,13 +35,39 @@ unsafe fn do_finalize_global(obj: *mut JSObject) {
 pub unsafe fn finalize_common<T: DomObject>(this: *const T) {
     if !this.is_null() {
         // The pointer can be null if the object is the unforgeable holder of that interface.
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        if crate::lifeline::claim(this) {
+            // SAFETY: claim checked the owner and reserved this live slot until
+            // the destructor returns. No pool lock is held across DOM callbacks.
+            unsafe {
+                let object = &*this;
+                object.reflector().drop_memory(object);
+                object.reflector().clear_for_finalize();
+                let reflector =
+                    object.reflector() as *const _ as *const crate::reflector::Reflector;
+                crate::root::quickjs_refs::finalizing(reflector, || {
+                    ptr::drop_in_place(this.cast_mut())
+                });
+                crate::lifeline::release(this);
+            }
+            crate::lifeline::freed(this);
+            return;
+        }
         let this = unsafe { Box::from_raw(this as *mut T) };
         this.reflector().drop_memory(&*this);
         #[cfg(feature = "js-quickjs")]
         unsafe {
             this.reflector().clear_for_finalize();
             let reflector = this.reflector() as *const _ as *const crate::reflector::Reflector;
+            let address = std::ptr::from_ref(&*this);
             crate::root::quickjs_refs::finalizing(reflector, move || drop(this));
+            #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+            crate::lifeline::freed::<T>(address);
+            if option_env!("SERVO_DOM_ALLOC_TRACE").is_some() &&
+                type_name::<T>().ends_with("::characterdata::text::Text")
+            {
+                eprintln!("DOMALLOC {:?} - {:p}", std::thread::current().id(), address);
+            }
         }
     }
     debug!("{} finalize: {:p}", type_name::<T>(), this);

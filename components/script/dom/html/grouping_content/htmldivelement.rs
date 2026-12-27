@@ -36,12 +36,10 @@ impl HTMLDivElement {
         document: &Document,
         proto: Option<HandleObject>,
     ) -> DomRoot<HTMLDivElement> {
-        Node::reflect_node_with_proto(
-            cx,
-            Box::new(HTMLDivElement::new_inherited(local_name, prefix, document)),
-            document,
-            proto,
-        )
+        let node = Box::new(HTMLDivElement::new_inherited(local_name, prefix, document));
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::allocated(&*node, document, 0, 0, "D");
+        Node::reflect_node_with_proto(cx, node, document, proto)
     }
 }
 

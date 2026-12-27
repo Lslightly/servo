@@ -48,12 +48,52 @@ impl Text {
         document: &Document,
         proto: Option<HandleObject>,
     ) -> DomRoot<Text> {
-        Node::reflect_node_with_proto(
-            cx,
-            Box::new(Text::new_inherited(text, document)),
-            document,
-            proto,
-        )
+        Self::with_hint(cx, text, document, proto, 0, 0)
+    }
+
+    pub(crate) fn with_hint(
+        cx: &mut js::context::JSContext,
+        text: DOMString,
+        document: &Document,
+        proto: Option<HandleObject>,
+        parent: usize,
+        site: usize,
+    ) -> DomRoot<Text> {
+        let value = Text::new_inherited(text, document);
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        let value = if proto.is_none() && script_bindings::lifeline::enabled() {
+            match script_bindings::lifeline::try_text(value, document, parent, site) {
+                Ok(slot) => {
+                    // SAFETY: the Text-only eager wrapper takes this initialized slot.
+                    // The guard owns it until publication in the QuickJS reserved slot.
+                    #[expect(unsafe_code)]
+                    return unsafe {
+                        crate::dom::bindings::codegen::GenericBindings::TextBinding::Text_Binding::WrapSlot::<crate::DomTypeHolder>(
+                            cx, document.window().upcast(), None, slot,
+                        )
+                    };
+                },
+                Err(value) => value,
+            }
+        } else {
+            value
+        };
+        let node = Box::new(value);
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        script_bindings::lifeline::allocated(&*node, document, parent, site, "T");
+
+        #[cfg(feature = "js-quickjs")]
+        if option_env!("SERVO_DOM_ALLOC_TRACE").is_some() {
+            eprintln!(
+                "DOMALLOC {:?} + {:p} {:p} {} {}",
+                std::thread::current().id(),
+                &*node,
+                document,
+                std::mem::size_of::<Text>(),
+                std::mem::align_of::<Text>(),
+            );
+        }
+        Node::reflect_node_with_proto(cx, node, document, proto)
     }
 }
 

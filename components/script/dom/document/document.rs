@@ -4771,6 +4771,8 @@ impl Document {
         );
         {
             let node = document.upcast::<Node>();
+            #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+            script_bindings::lifeline::allocated(&*document, &*document, 0, 0, "O");
             node.set_owner_doc(&document);
         }
         document
