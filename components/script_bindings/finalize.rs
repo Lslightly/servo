@@ -36,6 +36,8 @@ pub unsafe fn finalize_common<T: DomObject>(this: *const T) {
     if !this.is_null() {
         // The pointer can be null if the object is the unforgeable holder of that interface.
         #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
+        let _timer = crate::lifeline::time_finalize::<T>();
+        #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
         if crate::lifeline::claim(this) {
             // SAFETY: claim checked the owner and reserved this live slot until
             // the destructor returns. No pool lock is held across DOM callbacks.

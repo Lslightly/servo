@@ -12,7 +12,7 @@ use std::thread::{ThreadId, current};
 use std::time::Instant;
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 const TRACE: bool = option_env!("LL_TRACE").is_some();
 const TEXT: usize = 168;
@@ -44,8 +44,17 @@ static MODE: LazyLock<Mode> = LazyLock::new(|| match std::env::var("LL_MODE").as
     Ok("aware") => Mode::Aware,
     _ => Mode::Box,
 });
+// Keep the published batch path for same-binary comparisons.
+static DISCARD: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("LL_BACKING").as_deref() == Ok("discard"));
+static SPLIT: LazyLock<bool> =
+    LazyLock::new(|| *DISCARD || std::env::var("LL_BACKING").as_deref() == Ok("split"));
 static BATCHED: LazyLock<bool> =
-    LazyLock::new(|| std::env::var("LL_BACKING").as_deref() == Ok("batch"));
+    LazyLock::new(|| *SPLIT || std::env::var("LL_BACKING").as_deref() == Ok("batch"));
+static FRAGMENTS: LazyLock<bool> =
+    LazyLock::new(|| *SPLIT && std::env::var("LL_SCOPE").as_deref() == Ok("fragment"));
+const CACHE_LIMIT: usize = 128; // per lane, including unused tails
+
 static DIRECT: LazyLock<bool> =
     LazyLock::new(|| std::env::var("LL_BACKING").as_deref() == Ok("mmap"));
 
@@ -104,11 +113,31 @@ struct Page {
     dropping: u32,
 }
 static PAGES: LazyLock<Mutex<FxHashMap<usize, Page>>> = LazyLock::new(Default::default);
+// In split modes the owner keeps the slot bitmaps locally. Publish membership
+// once per active page for memory reporters and to reject foreign finalizers.
+// No registry lock spans an OS mapping operation or a destructor.
+fn registry(base: usize) -> &'static Mutex<FxHashSet<usize>> {
+    static SHARDS: LazyLock<[Mutex<FxHashSet<usize>>; 32]> = LazyLock::new(Default::default);
+    &SHARDS[(base / PAGE) % SHARDS.len()]
+}
+
 #[derive(Default)]
 struct State {
+    local: FxHashMap<usize, Page>,
+    candidates: [Vec<usize>; 4],
+    advised: usize,
+    advice_calls: usize,
+    advice_failed: usize,
+    advice_ns: u128,
+    mapped: usize,
+    unmapped: usize,
+    reused: usize,
+    bypass: usize,
+    drop_ns: u128,
+    drop_calls: usize,
     partial: [Vec<usize>; 4],
     runtime: usize,
-    spare: Vec<usize>,
+    spare: [Vec<usize>; 4],
     maps: usize,
     unmaps: usize,
     map_ns: u128,
@@ -148,8 +177,22 @@ impl Drop for Fragment {
     }
 }
 // Numeric context only. Never dereference it or use it as a parent link.
-pub fn fragment<T>(target: &T) -> Fragment {
-    Fragment(CONTEXT.replace(std::ptr::from_ref(target).addr()))
+pub fn fragment<T>(target: &T, is_div: impl FnOnce() -> bool) -> Fragment {
+    let key = std::ptr::from_ref(target).addr();
+    // Start history at the first actual fragment parse in selective mode.
+    // Only Div has a matching history removal in freed().
+    if enabled() && *MODE == Mode::Aware && *FRAGMENTS && is_div() {
+        install();
+        STATE.with_borrow_mut(|s| {
+            if s.parents.len() < 4096 &&
+                s.depth == 0 &&
+                unsafe { servo_ll_rc() == 0 && servo_ll_collecting() == 0 }
+            {
+                s.parents.entry(key).or_insert((s.epoch, 0));
+            }
+        });
+    }
+    Fragment(CONTEXT.replace(key))
 }
 pub fn context(parsed: bool) -> usize {
     if parsed { CONTEXT.get() } else { 0 }
@@ -182,6 +225,12 @@ extern "C" fn gc(kind: i32, runtime: *mut std::ffi::c_void) {
         if s.runtime != 0 && s.runtime != runtime.addr() {
             return;
         }
+        // A foreign GC's entry was ignored above, but its finalizer can
+        // shut down the owning runtime and clear s.runtime before returning.
+        // In that case there is no corresponding collection to finish.
+        if kind == 0 && s.runtime == 0 && s.depth == 0 {
+            return;
+        }
         if kind != 0 {
             if kind == 3 {
                 s.shutdown = true;
@@ -195,7 +244,6 @@ extern "C" fn gc(kind: i32, runtime: *mut std::ffi::c_void) {
             if s.depth == 0 {
                 s.epoch += 1;
                 // No pool allocations while QuickJS can still visit dead edges.
-                s.retired.append(&mut s.spare);
                 s.flush();
                 if s.shutdown && s.held == 0 {
                     s.runtime = 0;
@@ -214,7 +262,54 @@ extern "C" fn gc(kind: i32, runtime: *mut std::ffi::c_void) {
 }
 
 impl State {
+    fn spare_count(&self) -> usize {
+        self.spare.iter().map(Vec::len).sum()
+    }
     fn flush(&mut self) {
+        // Only the outermost completed GC reaches here. Never retain a cache
+        // past the last live page or shutdown. Do not re-advise cached pages.
+        let keep = *DISCARD && !self.shutdown && !self.local.is_empty();
+        for lane in 0..4 {
+            let pending = &mut self.candidates[lane];
+            let spare = &mut self.spare[lane];
+            if !keep {
+                self.retired.append(spare);
+                self.retired.append(pending);
+                continue;
+            }
+            pending.sort_unstable();
+            while let Some(mut base) = pending.pop() {
+                let mut count = 1;
+                while pending.last().is_some_and(|p| *p + PAGE == base) {
+                    base = pending.pop().unwrap();
+                    count += 1;
+                }
+                // Prefer unmapping an entire large run to splitting it at the budget.
+                if spare.len() + count <= CACHE_LIMIT {
+                    let start = (*STATS).then(Instant::now);
+                    // SAFETY: each page is private anonymous memory, retired
+                    // exactly once after all occupied slots finished dropping.
+                    let ok = unsafe {
+                        libc::madvise(
+                            with_exposed_provenance_mut(base),
+                            count * PAGE,
+                            libc::MADV_DONTNEED,
+                        )
+                    } == 0;
+                    self.advice_calls += 1;
+                    if let Some(start) = start {
+                        self.advice_ns += start.elapsed().as_nanos();
+                    }
+                    if ok {
+                        self.advised += count;
+                        spare.extend((0..count).rev().map(|i| base + i * PAGE));
+                        continue;
+                    }
+                    self.advice_failed += 1;
+                }
+                self.retired.extend((0..count).map(|i| base + i * PAGE));
+            }
+        }
         if *BATCHED {
             self.retired.sort_unstable();
         }
@@ -232,6 +327,7 @@ impl State {
         // SAFETY: all slots in this range have returned from their destructors.
         unsafe { free_pages(base, count) };
         self.held -= count;
+        self.unmapped += count;
         self.unmaps += 1;
         if let Some(start) = start {
             self.unmap_ns += start.elapsed().as_nanos();
@@ -259,11 +355,19 @@ impl State {
             .is_some_and(|&(born, removes)| born < self.epoch && removes >= 2);
         let lane = 2 * ty + usize::from(hot);
         let open = &mut self.partial[lane];
-        let mut pages = PAGES.lock();
+        let mut global;
+        let pages = if *SPLIT {
+            &mut self.local
+        } else {
+            global = PAGES.lock();
+            &mut *global
+        };
+        let spare = &mut self.spare[if *SPLIT { lane } else { 0 }];
         let base = if let Some(&base) = open.last() {
             base
         } else {
-            let base = if let Some(base) = self.spare.pop() {
+            let base = if let Some(base) = spare.pop() {
+                self.reused += 1;
                 base
             } else {
                 let start = (*STATS).then(Instant::now);
@@ -277,7 +381,8 @@ impl State {
                 self.maps += 1;
                 let base = raw.expose_provenance();
                 let count = if *BATCHED { BATCH } else { 1 };
-                self.spare.extend((1..count).rev().map(|i| base + PAGE * i));
+                self.mapped += count;
+                spare.extend((1..count).rev().map(|i| base + PAGE * i));
                 self.held += count;
                 self.peak = self.peak.max(self.held);
                 base
@@ -298,6 +403,9 @@ impl State {
                     )
                     .is_none()
             );
+            if *SPLIT {
+                assert!(registry(base).lock().insert(base));
+            }
             open.push(base);
 
             base
@@ -369,6 +477,12 @@ fn try_slot<T, D>(
         return Err(value);
     }
     install();
+    if *FRAGMENTS && (size != DIV || site == 0 || parent == 0) {
+        if *STATS {
+            STATE.with_borrow_mut(|s| s.bypass += 1);
+        }
+        return Err(value);
+    }
     let Some(raw) = STATE.with_borrow_mut(|s| s.reserve(parent, size, rt)) else {
         return Err(value);
     };
@@ -385,7 +499,13 @@ fn try_slot<T, D>(
     Ok(slot)
 }
 pub(crate) fn contains<T>(p: *const T) -> bool {
-    enabled() && PAGES.lock().contains_key(&(p.addr() & !(PAGE - 1)))
+    let base = p.addr() & !(PAGE - 1);
+    enabled() &&
+        if *SPLIT {
+            registry(base).lock().contains(&base)
+        } else {
+            PAGES.lock().contains_key(&base)
+        }
 }
 fn location<T>(p: *const T) -> (usize, u32) {
     let size = size_of::<T>();
@@ -400,10 +520,26 @@ fn claim_inner<T>(p: *const T, published: bool) -> bool {
     if !enabled() {
         return false;
     }
-    let mut pages = PAGES.lock();
-    let Some(page) = pages.get_mut(&(p.addr() & !(PAGE - 1))) else {
-        return false;
-    };
+    let base = p.addr() & !(PAGE - 1);
+    if *SPLIT {
+        return STATE.with_borrow_mut(|s| {
+            if let Some(page) = s.local.get_mut(&base) {
+                return claim_slot(page, p, published);
+            }
+            // Only these layouts are eligible. Do not let a foreign slot
+            // take the Box path, including during rollback.
+            if matches!(size_of::<T>(), DIV | TEXT) {
+                assert!(!registry(base).lock().contains(&base));
+            }
+            false
+        });
+    }
+    PAGES
+        .lock()
+        .get_mut(&base)
+        .is_some_and(|page| claim_slot(page, p, published))
+}
+fn claim_slot<T>(page: &mut Page, p: *const T, published: bool) -> bool {
     assert_eq!(page.owner, current().id());
     assert_eq!(page.size, size_of::<T>());
     if published {
@@ -421,7 +557,13 @@ fn claim_inner<T>(p: *const T, published: bool) -> bool {
 pub(crate) unsafe fn release<T>(p: *const T) {
     let (base, bit) = location(p);
     STATE.with_borrow_mut(|s| {
-        let mut pages = PAGES.lock();
+        let mut global;
+        let pages = if *SPLIT {
+            &mut s.local
+        } else {
+            global = PAGES.lock();
+            &mut *global
+        };
         let page = pages.get_mut(&base).unwrap();
         assert_ne!(page.dropping & bit, 0);
         let open = &mut s.partial[page.lane];
@@ -433,20 +575,27 @@ pub(crate) unsafe fn release<T>(p: *const T) {
         page.dropping ^= bit;
         s.freed += 1;
         if page.live == 0 {
+            let lane = page.lane;
             let index = page.index;
             assert_eq!(open.swap_remove(index), base);
             if let Some(next) = open.get(index) {
                 pages.get_mut(next).unwrap().index = index;
             }
             pages.remove(&base);
+            if *SPLIT {
+                assert!(registry(base).lock().remove(&base));
+            }
+            let spare = &mut s.spare[if *SPLIT { lane } else { 0 }];
             if s.depth != 0 {
-                s.retired.push(base);
-            } else {
-                if *BATCHED && s.spare.len() < BATCH {
-                    s.spare.push(base);
+                if *DISCARD {
+                    s.candidates[lane].push(base);
                 } else {
-                    s.unmap(base, 1);
+                    s.retired.push(base);
                 }
+            } else if *BATCHED && spare.len() < BATCH {
+                spare.push(base);
+            } else {
+                s.unmap(base, 1);
             }
         }
     });
@@ -456,7 +605,7 @@ pub fn allocated<T, D>(node: &T, doc: &D, parent: usize, site: usize, kind: &str
     if TRACE || enabled() || *STATS {
         install();
     }
-    if enabled() && *MODE == Mode::Aware && kind == "D" {
+    if enabled() && *MODE == Mode::Aware && kind == "D" && !*FRAGMENTS {
         STATE.with_borrow_mut(|s| {
             if s.parents.len() < 32768 {
                 s.parents
@@ -477,10 +626,14 @@ pub fn allocated<T, D>(node: &T, doc: &D, parent: usize, site: usize, kind: &str
             doc,
             size_of::<T>(),
             align_of::<T>(),
-            PAGES
-                .lock()
-                .get(&(std::ptr::from_ref(node).addr() & !(PAGE - 1)))
-                .map_or(0, |page| page.lane + 1)
+            {
+                let base = std::ptr::from_ref(node).addr() & !(PAGE - 1);
+                if *SPLIT {
+                    STATE.with_borrow(|s| s.local.get(&base).map_or(0, |p| p.lane + 1))
+                } else {
+                    PAGES.lock().get(&base).map_or(0, |p| p.lane + 1)
+                }
+            }
         ));
     }
 }
@@ -540,9 +693,16 @@ pub fn marker(message: &str) {
     if !*STATS {
         return;
     }
+    if message == "LL_begin" {
+        STATE.with_borrow_mut(|s| s.longest = 0);
+    }
     let time = START.with(|s| s.elapsed().as_nanos());
     STATE.with_borrow(|s| {
-        let pages = PAGES.lock();
+        let capacity = if *SPLIT {
+            s.local.capacity()
+        } else {
+            PAGES.lock().capacity()
+        };
         eprintln!(
             "LLSTAT {message} {time} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
             s.epoch,
@@ -557,12 +717,16 @@ pub fn marker(message: &str) {
             s.peak,
             s.parents.len(),
             s.parents.capacity(),
-            pages.capacity(),
+            capacity,
             size_of::<Page>(),
             size_of::<State>(),
             s.partial.iter().map(Vec::capacity).sum::<usize>() +
                 s.retired.capacity() +
-                s.spare.capacity()
+                s.spare
+                    .iter()
+                    .chain(&s.candidates)
+                    .map(Vec::capacity)
+                    .sum::<usize>()
         );
     });
     STATE.with_borrow(|s| {
@@ -576,8 +740,28 @@ pub fn marker(message: &str) {
             s.unmaps,
             s.map_ns,
             s.unmap_ns,
-            s.spare.len(),
+            s.spare_count(),
             s.runtime
+        );
+    });
+    STATE.with_borrow(|s| {
+        assert_eq!(s.mapped - s.unmapped, s.held);
+        if *SPLIT && s.depth == 0 {
+            assert_eq!(s.local.len() + s.spare_count(), s.held);
+        }
+        eprintln!(
+            "LLEX {message} {} {} {} {} {} {} {} {} {} {} {}",
+            s.mapped,
+            s.unmapped,
+            s.advice_calls,
+            s.advised,
+            s.advice_failed,
+            s.advice_ns,
+            s.reused,
+            s.bypass,
+            s.drop_ns,
+            s.drop_calls,
+            monotonic_ns()
         );
     });
     if std::env::var_os("LL_MEM").is_some() {
@@ -588,5 +772,35 @@ pub fn marker(message: &str) {
                 eprintln!("LLMEM {message} {line}");
             }
         }
+    }
+}
+
+// Align independent /proc samples with marker boundaries on Linux.
+fn monotonic_ns() -> u64 {
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    assert_eq!(
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) },
+        0
+    );
+    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
+}
+
+// A separate, opt-in run measures inclusive concrete Div finalization.
+pub(crate) struct FinalizeTimer(Instant);
+pub(crate) fn time_finalize<T>() -> Option<FinalizeTimer> {
+    static PROFILE: LazyLock<bool> = LazyLock::new(|| std::env::var_os("LL_PROFILE").is_some());
+    (*PROFILE && std::any::type_name::<T>().ends_with("::htmldivelement::HTMLDivElement"))
+        .then(|| FinalizeTimer(Instant::now()))
+}
+impl Drop for FinalizeTimer {
+    fn drop(&mut self) {
+        let ns = self.0.elapsed().as_nanos();
+        STATE.with_borrow_mut(|s| {
+            s.drop_ns += ns;
+            s.drop_calls += 1;
+        });
     }
 }

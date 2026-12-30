@@ -3913,7 +3913,9 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
         // Step 3: Let fragment be the result of invoking the fragment parsing algorithm steps
         // with context and compliantString.
         #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
-        let scope = script_bindings::lifeline::fragment(self);
+        let scope = script_bindings::lifeline::fragment(self, || {
+            self.is::<crate::dom::html::grouping_content::htmldivelement::HTMLDivElement>()
+        });
         let frag = self.parse_fragment(value, cx)?;
         #[cfg(all(feature = "js-quickjs", target_os = "linux", target_arch = "x86_64"))]
         drop(scope);
